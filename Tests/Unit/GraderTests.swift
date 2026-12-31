@@ -1,7 +1,7 @@
 import CoreImage
 import UIKit
 import XCTest
-@testable import Chunk
+@testable import Clunk
 
 final class GraderTests: XCTestCase {
     private func solid(_ v: CGFloat, _ w: CGFloat = 1440, _ h: CGFloat = 1080) -> CIImage {

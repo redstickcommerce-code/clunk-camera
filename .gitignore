@@ -2,7 +2,7 @@ build/
 Payload/
 *.ipa
 *.xcodeproj
-Chunk/Info.plist
+Clunk/Info.plist
 .DS_Store
 dist/
 Clunk-iPhone-app.zip

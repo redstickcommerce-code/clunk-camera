@@ -90,7 +90,7 @@ struct ContentView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            Text("Chunk").font(.system(size: 23, weight: .heavy, design: .rounded))
+            Text("Clunk").font(.system(size: 23, weight: .heavy, design: .rounded))
                 .foregroundStyle(selfieLight ? skin.ink : skin.key).lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             keys

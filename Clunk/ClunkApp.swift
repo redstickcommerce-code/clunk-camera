@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct ChunkApp: App {
+struct ClunkApp: App {
     var body: some Scene {
         WindowGroup { ContentView().statusBarHidden().preferredColorScheme(.light) }
     }

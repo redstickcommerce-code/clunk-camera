@@ -1,4 +1,4 @@
-name: Build Chunk
+name: Build Clunk
 on:
   push:
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
       - name: Build without signing
         run: |
           set -o pipefail
-          xcodebuild -project Chunk.xcodeproj -scheme Chunk -configuration Release \
+          xcodebuild -project Clunk.xcodeproj -scheme Clunk -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
       - name: Show compile errors
@@ -24,12 +24,12 @@ jobs:
       - name: Package
         run: |
           mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Chunk.app Payload/
-          zip -qry Chunk.ipa Payload
+          cp -R build/Build/Products/Release-iphoneos/Clunk.app Payload/
+          zip -qry Clunk.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: Chunk
-          path: Chunk.ipa
+          name: Clunk
+          path: Clunk.ipa
   # Runs beside the build when a commit message contains [test], to save Actions minutes.
   test:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [ChunkTests, ChunkUITests]
+        suite: [ClunkTests, ClunkUITests]
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -48,7 +48,7 @@ jobs:
           set -o pipefail
           ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$ID" &
-          xcodebuild test -project Chunk.xcodeproj -scheme Chunk -destination "id=$ID" -derivedDataPath build \
+          xcodebuild test -project Clunk.xcodeproj -scheme Clunk -destination "id=$ID" -derivedDataPath build \
             -only-testing:${{ matrix.suite }} -resultBundlePath result.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log
       - name: Collect screenshots
         if: always()

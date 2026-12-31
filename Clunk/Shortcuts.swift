@@ -3,13 +3,13 @@ import Foundation
 
 /// A photo asked for by Siri, the Shortcuts app or the Action button, waiting for the camera to be ready.
 enum Requested {
-    static let changed = Notification.Name("chunk.requested")
+    static let changed = Notification.Name("clunk.requested")
     static var delay: Int?
 }
 
 struct TakePhotoIntent: AppIntent {
     static var title: LocalizedStringResource = "Take a Photo"
-    static var description = IntentDescription("Opens Chunk Camera and takes a photo.")
+    static var description = IntentDescription("Opens Clunk and takes a photo.")
     static var openAppWhenRun = true
 
     @Parameter(title: "Delay in seconds", default: 0)
@@ -25,14 +25,14 @@ struct TakePhotoIntent: AppIntent {
 
 struct OpenCameraIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Camera"
-    static var description = IntentDescription("Opens Chunk Camera.")
+    static var description = IntentDescription("Opens Clunk.")
     static var openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult { .result() }
 }
 
-struct ChunkShortcuts: AppShortcutsProvider {
+struct ClunkShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: TakePhotoIntent(), phrases: ["Take a photo with \(.applicationName)"],
                     shortTitle: "Take a Photo", systemImageName: "camera.fill")

@@ -1,6 +1,6 @@
-# Chunk Camera: instructions for Claude Code
+# Clunk: instructions for Claude Code
 
-Chunk Camera is a native iPhone camera app (SwiftUI, AVFoundation, Core Image, Metal). The owner has an iPhone 13
+Clunk is a native iPhone camera app (SwiftUI, AVFoundation, Core Image, Metal). The owner has an iPhone 13
 and may not have a Mac, so GitHub Actions compiles the app on a macOS runner.
 
 **The code has never been compiled.** It was written without a Swift compiler and only passed a syntax check.
@@ -9,8 +9,8 @@ Expect some compile errors on the first build.
 ## Your job
 
 1. Put this folder in a GitHub repository.
-2. Get the **Build Chunk** workflow to pass, fixing compile errors as they appear.
-3. Download `Chunk.ipa` and tell the owner where it is.
+2. Get the **Build Clunk** workflow to pass, fixing compile errors as they appear.
+3. Download `Clunk.ipa` and tell the owner where it is.
 
 Stop there. The owner installs the app on the phone.
 
@@ -41,8 +41,8 @@ Ask the owner to confirm the name and that it should be private, then:
 git init -b main
 git add .
 git status
-git commit -m "Add Chunk iPhone app"
-gh repo create chunk --private --source=. --remote=origin --push
+git commit -m "Add Clunk iPhone app"
+gh repo create clunk --private --source=. --remote=origin --push
 ```
 
 Before committing, check that `git status` lists `.github/workflows/build.yml` and no `.ipa` or `build/` files.
@@ -78,15 +78,15 @@ gh run view <run-id> --log-failed
 ## Step 5: Get the app
 
 ```
-gh run download <run-id> --name Chunk --dir dist
+gh run download <run-id> --name Clunk --dir dist
 ```
 
-This gives `dist/Chunk.ipa`. Don't commit it. Tell the owner its full path, and that it still needs signing.
+This gives `dist/Clunk.ipa`. Don't commit it. Tell the owner its full path, and that it still needs signing.
 
 ## Installing (the owner does this)
 
 1. Install Sideloadly on a Windows PC or Mac and connect the iPhone by USB.
-2. Drop in `Chunk.ipa`, enter an Apple Account and start.
+2. Drop in `Clunk.ipa`, enter an Apple Account and start.
 3. On the iPhone, turn on Settings > Privacy & Security > Developer Mode, and trust the account under
    Settings > General > VPN & Device Management.
 
@@ -98,17 +98,17 @@ With a free Apple Account, the app has to be reinstalled every 7 days. Never ask
 |---|---|
 | `project.yml` | XcodeGen project: bundle ID, iOS version, permission messages |
 | `.github/workflows/build.yml` | Cloud build that produces an unsigned IPA |
-| `Chunk/Camera.swift` | Capture session, RAW, manual controls, lenses, rotation, metering, saving to Photos |
-| `Chunk/Grader.swift` | `Edit` and `Recipe`, crop, look, HDR, grain, zebra, peaking, histogram, RAW developing, file output |
-| `Chunk/Looks.swift` | The film looks, the `.cube` LUT reader and the LUT library |
-| `Chunk/Viewfinder.swift` | Metal preview, volume-button shutter, screen rotation reports |
-| `Chunk/ContentView.swift` | The main screen, upright and sideways |
-| `Chunk/Wheel.swift` | The rolling wheels |
-| `Chunk/Motion.swift` | Level line and tilt lighting |
-| `Chunk/Skin.swift`, `Chunk/SettingsView.swift` | Body colours and settings |
-| `Chunk/Roll.swift`, `Chunk/Gallery.swift` | Saved originals, gallery, Lab, activity |
-| `Chunk/Shortcuts.swift` | Siri and Action button |
-| `Chunk/Haptics.swift` | Vibration and synthesised sounds |
+| `Clunk/Camera.swift` | Capture session, RAW, manual controls, lenses, rotation, metering, saving to Photos |
+| `Clunk/Grader.swift` | `Edit` and `Recipe`, crop, look, HDR, grain, zebra, peaking, histogram, RAW developing, file output |
+| `Clunk/Looks.swift` | The film looks, the `.cube` LUT reader and the LUT library |
+| `Clunk/Viewfinder.swift` | Metal preview, volume-button shutter, screen rotation reports |
+| `Clunk/ContentView.swift` | The main screen, upright and sideways |
+| `Clunk/Wheel.swift` | The rolling wheels |
+| `Clunk/Motion.swift` | Level line and tilt lighting |
+| `Clunk/Skin.swift`, `Clunk/SettingsView.swift` | Body colours and settings |
+| `Clunk/Roll.swift`, `Clunk/Gallery.swift` | Saved originals, gallery, Lab, activity |
+| `Clunk/Shortcuts.swift` | Siri and Action button |
+| `Clunk/Haptics.swift` | Vibration and synthesised sounds |
 | `Tests/` | Image tests and simulator screen tests. They run when a commit message contains `[test]` |
 
 ## Rules for changing the code

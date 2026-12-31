@@ -110,7 +110,7 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: Used only on `queue`
 
-    private let queue = DispatchQueue(label: "chunk.camera")
+    private let queue = DispatchQueue(label: "clunk.camera")
     private let session = AVCaptureSession()
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -129,9 +129,9 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: Picture recipe, shared between queues
 
-    private let frameQueue = DispatchQueue(label: "chunk.frames", qos: .userInteractive)
-    private let baker = DispatchQueue(label: "chunk.bake", qos: .userInitiated)
-    private let work = DispatchQueue(label: "chunk.develop", qos: .userInitiated)
+    private let frameQueue = DispatchQueue(label: "clunk.frames", qos: .userInteractive)
+    private let baker = DispatchQueue(label: "clunk.bake", qos: .userInitiated)
+    private let work = DispatchQueue(label: "clunk.develop", qos: .userInitiated)
     private let lock = NSLock()
     private var sharedRecipe: Recipe?
     private var sharedPunch: CGFloat = 1
@@ -195,7 +195,7 @@ final class Camera: NSObject, ObservableObject {
     func start() {
         AVCaptureDevice.requestAccess(for: .video) { allowed in
             guard allowed else {
-                DispatchQueue.main.async { self.problem = "Chunk Camera needs the camera. Turn it on in Settings, Chunk Camera." }
+                DispatchQueue.main.async { self.problem = "Clunk needs the camera. Turn it on in Settings, Clunk." }
                 return
             }
             self.queue.async {
@@ -641,7 +641,7 @@ final class Camera: NSObject, ObservableObject {
 
     func loadLUT(_ url: URL) {
         guard let id = LUTLibrary.shared.add(url) else {
-            notice = "That isn’t a 3D .cube file Chunk can read"
+            notice = "That isn’t a 3D .cube file Clunk can read"
             return
         }
         looks = Look.all + LUTLibrary.shared.ids.map(Look.find)
@@ -724,7 +724,7 @@ enum PhotoSaver {
     static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { done("Not saved. Allow Photos in Settings, Chunk Camera") }
+                DispatchQueue.main.async { done("Not saved. Allow Photos in Settings, Clunk") }
                 return
             }
             PHPhotoLibrary.shared().performChanges {
