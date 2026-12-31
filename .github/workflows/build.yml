@@ -30,3 +30,27 @@ jobs:
         with:
           name: Chunk
           path: Chunk.ipa
+  # Runs beside the build when a commit message contains [test], to save Actions minutes.
+  test:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Test on a simulated iPhone
+        run: |
+          set -o pipefail
+          ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$ID" &
+          xcodebuild test -project Chunk.xcodeproj -scheme Chunk -destination "id=$ID" -derivedDataPath build \
+            -resultBundlePath result.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log
+      - name: Collect screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Screenshots
+          path: shots

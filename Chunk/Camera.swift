@@ -167,6 +167,21 @@ final class Camera: NSObject, ObservableObject {
         lastShot = roll.shots.first.flatMap { roll.thumbnail($0) }
         shareAids()
         rebuild()
+        #if DEBUG
+        // Gives the interface tests something to open; the simulator has no camera.
+        if ProcessInfo.processInfo.arguments.contains("-seedRoll"), roll.shots.isEmpty {
+            let size = CGSize(width: 900, height: 1200)
+            let picture = UIGraphicsImageRenderer(size: size).image { c in
+                for i in 0..<12 {
+                    UIColor(hue: CGFloat(i) / 12, saturation: 0.6, brightness: 0.9, alpha: 1).setFill()
+                    c.fill(CGRect(x: 0, y: CGFloat(i) * 100, width: 900, height: 100))
+                }
+            }
+            if let data = picture.jpegData(compressionQuality: 0.9) {
+                roll.add(photo: data, dng: nil, thumb: picture, edit: Edit(), natural: false, date: Date())
+            }
+        }
+        #endif
     }
 
     private func rememberDials() {

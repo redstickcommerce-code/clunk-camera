@@ -109,6 +109,7 @@ With a free Apple Account, the app has to be reinstalled every 7 days. Never ask
 | `Chunk/Roll.swift`, `Chunk/Gallery.swift` | Saved originals, gallery, Lab, activity |
 | `Chunk/Shortcuts.swift` | Siri and Action button |
 | `Chunk/Haptics.swift` | Vibration and synthesised sounds |
+| `Tests/` | Image tests and simulator screen tests. They run when a commit message contains `[test]` |
 
 ## Rules for changing the code
 

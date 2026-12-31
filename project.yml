@@ -8,7 +8,8 @@ targets:
     type: application
     platform: iOS
     sources: [Chunk]
-    scheme: {}
+    scheme:
+      testTargets: [ChunkTests, ChunkUITests]
     info:
       path: Chunk/Info.plist
       properties:
@@ -28,3 +29,15 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
+  ChunkTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Unit]
+    dependencies: [{target: Chunk}]
+    settings: {base: {SWIFT_VERSION: "5.0", GENERATE_INFOPLIST_FILE: YES}}
+  ChunkUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/UI]
+    dependencies: [{target: Chunk}]
+    settings: {base: {SWIFT_VERSION: "5.0", GENERATE_INFOPLIST_FILE: YES}}

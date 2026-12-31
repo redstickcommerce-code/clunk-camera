@@ -35,8 +35,8 @@ whichever dial is highlighted. Flick to spin, double-tap to reset.
 | Strength, Warmth, Tint, Grain, HDR | Change the finish, never the RAW file |
 
 The A/M switch shows or hides the manual dials. Pinch to zoom up to 8×. Tap to focus and meter. Tap with two fingers for
-the grid. The volume buttons take a photo. **Selfie** switches to the front camera, where the last flash setting lights
-your face with the screen. Changing cameras puts the manual dials back on Auto.
+the grid. The volume buttons take a photo. **Selfie** switches to the front camera, where the sun symbol on
+the flash button lights your face with the screen. Changing cameras puts the manual dials back on Auto.
 
 The thumbnail opens the roll. Its Lab changes any recent shot without touching the original, and brings in photos
 from the library.

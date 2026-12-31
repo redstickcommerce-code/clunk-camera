@@ -49,6 +49,7 @@ struct GalleryView: View {
     private func bringIn(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         picked = []
+        let roll = self.roll
         Task {
             for item in items {
                 guard let data = try? await item.loadTransferable(type: Data.self) else { continue }

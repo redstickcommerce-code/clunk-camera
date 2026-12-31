@@ -20,6 +20,8 @@ final class Roll: ObservableObject {
 
     /// Older shots drop off the roll, except favourites. Photos keeps its copies.
     static let limit = 150
+    /// Shots developed from RAW are far bigger, so fewer are kept.
+    static let rawLimit = 40
     private let folder: URL
 
     init() {
@@ -52,7 +54,8 @@ final class Roll: ObservableObject {
         let shot = Shot(id: id, date: date, taken: edit, edit: edit, natural: natural && keptDNG, hasDNG: keptDNG)
         DispatchQueue.main.async {
             self.shots.insert(shot, at: 0)
-            let extra = self.shots.filter { !$0.favorite }.dropFirst(Self.limit)
+            let ordinary = self.shots.filter { !$0.favorite }
+            let extra = Array(ordinary.dropFirst(Self.limit)) + ordinary.prefix(Self.limit).filter(\.hasDNG).dropFirst(Self.rawLimit)
             extra.forEach { self.erase($0) }
             if counts {
                 self.days[Self.key(date), default: 0] += 1
