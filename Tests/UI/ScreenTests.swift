@@ -63,6 +63,8 @@ final class ScreenTests: XCTestCase {
         // The lens and selfie buttons sit in the middle of the picture.
         let lens = element("1 times lens").frame, selfie = element("Switch to selfie camera").frame
         XCTAssertEqual((lens.minX + selfie.maxX) / 2, middle, accuracy: 20, "picture should be centred")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Exposure'")).firstMatch.isHittable,
+                      "the chosen setting should be in view after turning")
         snap("3 landscape")
         XCUIDevice.shared.orientation = .landscapeRight
         sleep(1)

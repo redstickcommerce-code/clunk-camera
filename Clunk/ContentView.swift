@@ -364,6 +364,7 @@ struct ContentView: View {
                 }
                 .padding(3)
             }
+            .onAppear { scroller.scrollTo(camera.dial, anchor: .center) }
             .onChange(of: camera.dial) { _, dial in withAnimation { scroller.scrollTo(dial, anchor: .center) } }
         }
         .frame(height: 50)
