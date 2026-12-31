@@ -80,8 +80,11 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 5))
         snap("7 gallery")
         photo.tap()
-        XCTAssertTrue(app.buttons["Newsprint"].waitForExistence(timeout: 5) || app.buttons["Diner"].exists)
-        app.buttons["Bayou"].tap()
+        XCTAssertTrue(app.buttons["Save a copy to Photos"].waitForExistence(timeout: 5))
+        // The camera screen behind has buttons with the same names.
+        let bayou = app.buttons.matching(identifier: "Bayou").allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(bayou)
+        bayou?.tap()
         sleep(2)
         snap("8 lab")
         XCUIDevice.shared.orientation = .landscapeLeft

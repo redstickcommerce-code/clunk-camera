@@ -201,7 +201,7 @@ struct ContentView: View {
                 }
             }
             .padding(2)
-            .background(.black.opacity(0.5), in: Capsule())
+            .background(.black.opacity(camera.front && camera.zoom <= 1.05 ? 0 : 0.5), in: Capsule())
 
             Button {
                 Haptics.key()
@@ -283,14 +283,14 @@ struct ContentView: View {
                 looks
                 dials
                 Spacer(minLength: 0)
-                deck
+                deck(wide: true)
             }
             .frame(width: 270)
         } else {
             VStack(spacing: 10) {
                 looks
                 dials
-                deck
+                deck(wide: false)
             }
         }
     }
@@ -343,20 +343,26 @@ struct ContentView: View {
             }
             .onChange(of: camera.dial) { _, dial in withAnimation { scroller.scrollTo(dial, anchor: .center) } }
         }
-        .background(skin.deep, in: RoundedRectangle(cornerRadius: 14))
         .frame(height: 50)
+        .background(skin.deep)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private var deck: some View {
+    private func deck(wide: Bool) -> some View {
         HStack(spacing: 0) {
             leftWheelView
             Spacer(minLength: 4)
+            // Upright there is room to keep the shutter in the middle.
+            if !wide {
+                galleryButton
+                Spacer(minLength: 4)
+            }
             Button { shoot() } label: { Color.clear.frame(width: 94, height: 94) }
                 .buttonStyle(ShutterStyle(skin: skin))
                 .accessibilityLabel("Take photo")
             Spacer(minLength: 4)
             VStack(spacing: 8) {
-                galleryButton
+                if wide { galleryButton }
                 modeSwitch
             }
             Spacer(minLength: 4)
@@ -577,8 +583,8 @@ struct LookChip: View {
             Text(look.name).lineLimit(1)
         }
         .padding(.leading, 6).padding(.trailing, 14).frame(height: 44)
-        .background(on ? Color.white : skin.deep, in: RoundedRectangle(cornerRadius: 12))
-        .foregroundStyle(on ? Color.black : .white)
+        .background(on ? skin.pop : skin.deep, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(on ? skin.onPop : .white)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
