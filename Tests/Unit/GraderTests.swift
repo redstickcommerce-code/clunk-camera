@@ -64,8 +64,12 @@ final class GraderTests: XCTestCase {
         var edit = Edit()
         edit.grain = 1
         let image = Grader.grade(solid(0.5), Recipe(edit))
-        let mean = (0..<200).map { pixel(image, CGFloat($0 * 7), CGFloat($0 * 5))[1] }.reduce(0, +) / 200
-        XCTAssertEqual(Double(mean), 127, accuracy: 30)
+        var sum = 0
+        for i in 0..<200 {
+            let p: [Int] = pixel(image, CGFloat(i * 7), CGFloat(i * 5))
+            sum += p[1]
+        }
+        XCTAssertEqual(Double(sum) / 200, 127, accuracy: 30)
     }
 
     func testAids() {

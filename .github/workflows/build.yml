@@ -34,7 +34,11 @@ jobs:
   test:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test]')
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [ChunkTests, ChunkUITests]
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
@@ -45,12 +49,12 @@ jobs:
           ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$ID" &
           xcodebuild test -project Chunk.xcodeproj -scheme Chunk -destination "id=$ID" -derivedDataPath build \
-            -resultBundlePath result.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log
+            -only-testing:${{ matrix.suite }} -resultBundlePath result.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log
       - name: Collect screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path result.xcresult --output-path shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Screenshots
+          name: Screenshots-${{ matrix.suite }}
           path: shots
