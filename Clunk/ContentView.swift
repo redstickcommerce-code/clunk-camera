@@ -33,9 +33,9 @@ struct ContentView: View {
             // AnyLayout keeps the same viewfinder alive while the phone turns.
             let layout = wide ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
             layout {
-                if !wide { topBar }
+                if wide { leftColumn } else { topBar }
                 viewfinder(wide: wide)
-                panel(wide: wide)
+                if wide { rightColumn } else { panel }
             }
             .padding(.horizontal, wide ? 0 : 12)
             .padding(.vertical, 6)
@@ -276,23 +276,46 @@ struct ContentView: View {
 
     // MARK: Controls
 
-    @ViewBuilder private func panel(wide: Bool) -> some View {
-        if wide {
-            VStack(spacing: 8) {
-                HStack(spacing: 5) { keys }.frame(height: 48)
-                looks
-                dials
+    private var panel: some View {
+        VStack(spacing: 10) {
+            looks
+            dials
+            deck
+        }
+    }
+
+    /// Width of the control columns either side of the picture when the phone is sideways.
+    private static let column: CGFloat = 136
+
+    /// Sideways, left hand: settings and the look.
+    private var leftColumn: some View {
+        VStack(spacing: 10) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(42), spacing: 5), count: 3), spacing: 8) { keys }
+            Spacer(minLength: 0)
+            looks
+            HStack {
+                leftWheelView
                 Spacer(minLength: 0)
-                deck(wide: true)
-            }
-            .frame(width: 270)
-        } else {
-            VStack(spacing: 10) {
-                looks
-                dials
-                deck(wide: false)
+                modeSwitch
             }
         }
+        .frame(width: Self.column)
+    }
+
+    /// Sideways, right hand: the shutter at thumb height, with the value wheel below it.
+    private var rightColumn: some View {
+        VStack(spacing: 10) {
+            dials
+            Spacer(minLength: 0)
+            shutter
+            Spacer(minLength: 0)
+            HStack {
+                galleryButton
+                Spacer(minLength: 0)
+                rightWheelView
+            }
+        }
+        .frame(width: Self.column)
     }
 
     private var looks: some View {
@@ -348,28 +371,30 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private func deck(wide: Bool) -> some View {
+    private var deck: some View {
         HStack(spacing: 0) {
             leftWheelView
             Spacer(minLength: 4)
-            // Upright there is room to keep the shutter in the middle.
-            if !wide {
-                galleryButton
-                Spacer(minLength: 4)
-            }
-            Button { shoot() } label: { Color.clear.frame(width: 94, height: 94) }
-                .buttonStyle(ShutterStyle(skin: skin))
-                .accessibilityLabel("Take photo")
+            galleryButton
             Spacer(minLength: 4)
-            VStack(spacing: 8) {
-                if wide { galleryButton }
-                modeSwitch
-            }
+            shutter
             Spacer(minLength: 4)
-            Wheel(skin: skin, name: camera.dial.rawValue, value: camera.label(camera.dial),
-                  step: { camera.turn(camera.dial, $0) }, reset: { camera.reset(camera.dial) })
+            modeSwitch
+            Spacer(minLength: 4)
+            rightWheelView
         }
         .frame(height: 112)
+    }
+
+    private var shutter: some View {
+        Button { shoot() } label: { Color.clear.frame(width: 94, height: 94) }
+            .buttonStyle(ShutterStyle(skin: skin))
+            .accessibilityLabel("Take photo")
+    }
+
+    private var rightWheelView: some View {
+        Wheel(skin: skin, name: camera.dial.rawValue, value: camera.label(camera.dial),
+              step: { camera.turn(camera.dial, $0) }, reset: { camera.reset(camera.dial) })
     }
 
     @ViewBuilder private var leftWheelView: some View {

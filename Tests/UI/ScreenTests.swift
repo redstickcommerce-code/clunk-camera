@@ -57,6 +57,12 @@ final class ScreenTests: XCTestCase {
         for name in ["Take photo", "Gallery", "Settings", "Look", "Manual controls"] {
             XCTAssertTrue(element(name).isHittable, "\(name) should be reachable sideways")
         }
+        let middle = app.frame.midX
+        XCTAssertLessThan(element("Look").frame.maxX, middle)
+        XCTAssertGreaterThan(element("Take photo").frame.minX, middle)
+        // The lens and selfie buttons sit in the middle of the picture.
+        let lens = element("1 times lens").frame, selfie = element("Switch to selfie camera").frame
+        XCTAssertEqual((lens.minX + selfie.maxX) / 2, middle, accuracy: 20, "picture should be centred")
         snap("3 landscape")
         XCUIDevice.shared.orientation = .landscapeRight
         sleep(1)

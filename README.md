@@ -41,6 +41,7 @@ the flash button lights your face with the screen. Changing cameras puts the man
 The thumbnail opens the roll. Its Lab changes any recent shot without touching the original, and brings in photos
 from the library.
 
+Sideways, the picture sits in the middle, with looks and settings on the left and the shutter on the right.
 Turn off the iPhone's Portrait Orientation Lock to use the sideways layout.
 
 Looks live in `Clunk/Looks.swift`.
