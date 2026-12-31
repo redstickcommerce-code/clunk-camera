@@ -18,7 +18,15 @@ struct Look: Identifiable {
     /// Channel mix for black and white looks.
     var mono: RGB?
 
-    static let lutID = "lut"
+    static let lutPrefix = "lut:"
+
+    /// A built-in look, or a stand-in for an imported LUT.
+    static func find(_ id: String) -> Look {
+        if let look = all.first(where: { $0.id == id }) { return look }
+        guard id.hasPrefix(lutPrefix) else { return all[0] }
+        let file = String(id.dropFirst(lutPrefix.count))
+        return Look(id: id, name: (file as NSString).deletingPathExtension, swatch: (0xD8446F, 0x2DE0C8))
+    }
 
     static let all: [Look] = [
         Look(id: "plain", name: "Plain", swatch: (0x7AA7D9, 0xE9C39A)),
@@ -37,8 +45,7 @@ struct Look: Identifiable {
         Look(id: "news", name: "Newsprint", swatch: (0xF2F2F2, 0x222222), contrast: 0.35, vignette: 0.3,
              mono: RGB(0.35, 0.5, 0.15)),
         Look(id: "redfilter", name: "Red filter", swatch: (0xBBBBBB, 0x000000), contrast: 0.6, vignette: 0.45,
-             mono: RGB(0.85, 0.25, -0.1)),
-        Look(id: lutID, name: "My LUT", swatch: (0xD8446F, 0x2DE0C8))
+             mono: RGB(0.85, 0.25, -0.1))
     ]
 }
 
@@ -87,6 +94,61 @@ struct LUT {
     }
 }
 
+/// The .cube files you have loaded, kept in the app's Documents folder. Safe to use from any thread.
+final class LUTLibrary {
+    static let shared = LUTLibrary()
+    private let lock = NSLock()
+    private var cache: [String: LUT] = [:]
+    private let folder: URL
+
+    private init() {
+        folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("LUTs")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Version 1 kept a single LUT in one slot.
+        let old = folder.deletingLastPathComponent().appendingPathComponent("my.cube")
+        if FileManager.default.fileExists(atPath: old.path) {
+            try? FileManager.default.moveItem(at: old, to: folder.appendingPathComponent("My LUT.cube"))
+        }
+    }
+
+    var ids: [String] {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return files.filter { $0.lowercased().hasSuffix(".cube") }.sorted().map { Look.lutPrefix + $0 }
+    }
+
+    private func file(_ id: String) -> URL { folder.appendingPathComponent(String(id.dropFirst(Look.lutPrefix.count))) }
+
+    func lut(for id: String) -> LUT? {
+        guard id.hasPrefix(Look.lutPrefix) else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        if let saved = cache[id] { return saved }
+        guard let text = try? String(contentsOf: file(id), encoding: .utf8), let lut = LUT(text: text) else { return nil }
+        cache[id] = lut
+        return lut
+    }
+
+    /// Copies a file in and returns its look ID, or nil if it isn't a usable 3D LUT.
+    func add(_ url: URL) -> String? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let text = try? String(contentsOf: url, encoding: .utf8), let lut = LUT(text: text) else { return nil }
+        let id = Look.lutPrefix + url.deletingPathExtension().lastPathComponent + ".cube"
+        guard (try? text.write(to: file(id), atomically: true, encoding: .utf8)) != nil else { return nil }
+        lock.lock()
+        cache[id] = lut
+        lock.unlock()
+        return id
+    }
+
+    func remove(_ id: String) {
+        try? FileManager.default.removeItem(at: file(id))
+        lock.lock()
+        cache[id] = nil
+        lock.unlock()
+    }
+}
+
 enum Cube {
     static let size = 33
     private static let luma = RGB(0.2126, 0.7152, 0.0722)
@@ -94,9 +156,9 @@ enum Cube {
     private static let one = RGB(repeating: 1)
 
     /// Bakes a look, warmth and strength into colour cube data for Core Image.
-    static func bake(look: Look, lut: LUT?, warmth: Float, strength: Float) -> Data {
+    static func bake(look: Look, lut: LUT?, warmth: Float, tint: Float, strength: Float) -> Data {
         let top = Float(size - 1)
-        let userGain = gain(warmth)
+        let userGain = gain(warmth) * RGB(1 + 0.06 * tint, 1 - 0.1 * tint, 1 + 0.06 * tint)
         let lookGain = gain(look.warmth)
         var out: [Float] = []
         out.reserveCapacity(size * size * size * 4)
@@ -105,7 +167,7 @@ enum Cube {
                 for r in 0..<size {
                     let base = simd_clamp(RGB(Float(r), Float(g), Float(b)) / top * userGain, zero, one)
                     let graded: RGB
-                    if look.id == Look.lutID, let lut {
+                    if let lut {
                         graded = lut.sample(base)
                     } else {
                         graded = grade(base * lookGain, look)

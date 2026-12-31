@@ -7,9 +7,12 @@ import SwiftUI
 struct Viewfinder: UIViewRepresentable {
     let camera: Camera
     let onVolumeButton: () -> Void
+    let onTwoFingerTap: () -> Void
 
     func makeUIView(context: Context) -> FrameView {
         let view = FrameView()
+        view.onTurn = { [weak camera] in camera?.screenTurned($0) }
+        view.onTwoFingerTap = onTwoFingerTap
         camera.onFrame = { [weak view] in view?.show($0) }
         let buttons = AVCaptureEventInteraction { event in
             if event.phase == .ended { onVolumeButton() }
@@ -18,13 +21,17 @@ struct Viewfinder: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: FrameView, context: Context) {}
+    func updateUIView(_ view: FrameView, context: Context) {
+        view.onTwoFingerTap = onTwoFingerTap
+    }
 }
 
 final class FrameView: MTKView {
     private let commands: MTLCommandQueue?
     private let painter: CIContext?
     private var image: CIImage?
+    var onTurn: ((UIInterfaceOrientation) -> Void)?
+    var onTwoFingerTap: (() -> Void)?
 
     init() {
         let gpu = MTLCreateSystemDefaultDevice()
@@ -37,12 +44,19 @@ final class FrameView: MTKView {
         isPaused = true
         enableSetNeedsDisplay = false
         backgroundColor = .black
+        let tap = UITapGestureRecognizer(target: self, action: #selector(twoFingers))
+        tap.numberOfTouchesRequired = 2
+        addGestureRecognizer(tap)
     }
+
+    @objc private func twoFingers() { onTwoFingerTap?() }
 
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("Not used") }
 
     func show(_ next: CIImage) {
+        // Checked every frame because turning from one landscape side to the other changes no sizes.
+        if let way = window?.windowScene?.interfaceOrientation { onTurn?(way) }
         image = next
         draw()
     }

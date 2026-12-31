@@ -4,44 +4,64 @@ import Photos
 import SwiftUI
 
 enum Dial: String, CaseIterable, Identifiable {
-    case exposure = "Exposure", shutter = "Shutter", iso = "ISO", focus = "Focus"
-    case warmth = "Warmth", strength = "Strength", grain = "Grain"
+    case exposure = "Exposure", shutter = "Shutter", iso = "ISO", white = "Kelvin", focus = "Focus"
+    case strength = "Strength", warmth = "Warmth", tint = "Tint", grain = "Grain", range = "HDR"
     var id: String { rawValue }
     var home: Int {
         switch self {
         case .exposure: return 9
-        case .warmth: return 10
+        case .warmth, .tint: return 10
         case .strength: return 20
         case .grain: return 2
-        case .shutter, .iso, .focus: return 0
+        case .shutter, .iso, .white, .focus, .range: return 0
         }
     }
+
+    /// Set by hand in Manual, and always on Auto otherwise.
+    static let byHand: [Dial] = [.shutter, .iso, .white, .focus]
+    static let finish: [Dial] = [.strength, .warmth, .tint, .grain, .range]
 }
 
 enum Lens: String, CaseIterable, Identifiable {
-    case ultra = ".5", wide = "1×", crop = "2×"
+    case ultra = ".5", wide = "1", crop = "2"
     var id: String { rawValue }
+}
+
+enum Flash: String, CaseIterable {
+    case off, auto, on, torch
+}
+
+/// The live histogram. Kept apart from `Camera` so it can refresh without redrawing the whole screen.
+final class Scope: ObservableObject {
+    @Published var lists: [[Float]] = []
 }
 
 final class Camera: NSObject, ObservableObject {
     // MARK: What the screen shows
 
+    let scope = Scope()
+    let roll = Roll()
+
     @Published var problem: String?
     @Published var notice: String?
     @Published var dial: Dial = .exposure
+    @Published private(set) var manual = false
     @Published private(set) var position: [Dial: Int] = Dictionary(uniqueKeysWithValues: Dial.allCases.map { ($0, $0.home) })
     @Published private(set) var shutterStops: [(String, Double)] = []
     @Published private(set) var isoStops: [Int] = []
     @Published private(set) var canFocus = false
+    @Published private(set) var canWhite = false
     @Published private(set) var hasRAW = false
     @Published private(set) var hasTorch = false
+    @Published private(set) var hasFlash = false
     @Published private(set) var hasUltra = false
-    @Published private(set) var torch = false
-    @Published private(set) var lens: Lens = .wide
+    @Published private(set) var flash = Flash(rawValue: UserDefaults.standard.string(forKey: "flash") ?? "") ?? .off
+    @Published private(set) var ultra = false
+    @Published private(set) var zoom: CGFloat = 1
     @Published private(set) var front = false
     @Published private(set) var readout = ""
     @Published private(set) var lastShot: UIImage?
-    @Published private(set) var lutName: String?
+    @Published private(set) var looks: [Look] = Look.all
 
     @Published var lookID: String = UserDefaults.standard.string(forKey: "look") ?? "porch" {
         didSet { UserDefaults.standard.set(lookID, forKey: "look"); rebuild() }
@@ -52,19 +72,45 @@ final class Camera: NSObject, ObservableObject {
     @Published var raw: Bool = UserDefaults.standard.bool(forKey: "raw") {
         didSet { UserDefaults.standard.set(raw, forKey: "raw") }
     }
+    @Published var natural: Bool = UserDefaults.standard.bool(forKey: "natural") {
+        didSet { UserDefaults.standard.set(natural, forKey: "natural") }
+    }
+    @Published var heic: Bool = UserDefaults.standard.bool(forKey: "heic") {
+        didSet { UserDefaults.standard.set(heic, forKey: "heic") }
+    }
     @Published var stamp: Bool = UserDefaults.standard.bool(forKey: "stamp") {
         didSet { UserDefaults.standard.set(stamp, forKey: "stamp"); rebuild() }
     }
+    @Published var mirror: Bool = UserDefaults.standard.object(forKey: "mirror") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(mirror, forKey: "mirror") }
+    }
+    @Published var zebra: Bool = UserDefaults.standard.bool(forKey: "zebra") {
+        didSet { UserDefaults.standard.set(zebra, forKey: "zebra"); shareAids() }
+    }
+    @Published var peaking: Bool = UserDefaults.standard.object(forKey: "peaking") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(peaking, forKey: "peaking"); shareAids() }
+    }
+    /// 0 off, 1 colour, 2 mono.
+    @Published var histogram: Int = UserDefaults.standard.integer(forKey: "histogram") {
+        didSet { UserDefaults.standard.set(histogram, forKey: "histogram"); shareAids() }
+    }
+    /// Keeps the exposure and finish dials for the next launch.
+    @Published var remember: Bool = UserDefaults.standard.bool(forKey: "remember") {
+        didSet { UserDefaults.standard.set(remember, forKey: "remember"); rememberDials() }
+    }
 
-    static let ratios: [(String, CGFloat)] = [("3:4", 3.0 / 4), ("1:1", 1), ("9:16", 9.0 / 16)]
+    static let ratios: [(String, CGFloat)] = [("3:4", 3.0 / 4), ("2:3", 2.0 / 3), ("1:1", 1), ("9:16", 9.0 / 16)]
     var ratioValue: CGFloat { Self.ratios.first { $0.0 == ratio }?.1 ?? 0.75 }
+
+    /// Which way up the screen is. Changed only on the main thread.
+    private(set) var interface: UIInterfaceOrientation = .portrait
 
     /// Receives each finished viewfinder frame on the main thread.
     var onFrame: ((CIImage) -> Void)?
 
     // MARK: Used only on `queue`
 
-    private let queue = DispatchQueue(label: "clunk.camera")
+    private let queue = DispatchQueue(label: "chunk.camera")
     private let session = AVCaptureSession()
     private let photoOutput = AVCapturePhotoOutput()
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -77,15 +123,21 @@ final class Camera: NSObject, ObservableObject {
     private var wantedDuration: Double?
     private var wantedISO: Float?
     private var wantedFocus: Float?
+    private var wantedWhite: Float?
+    private var frontInUse = false
+    private var screen: UIInterfaceOrientation = .portrait
 
     // MARK: Picture recipe, shared between queues
 
-    private let frameQueue = DispatchQueue(label: "clunk.frames", qos: .userInteractive)
-    private let work = DispatchQueue(label: "clunk.develop", qos: .userInitiated)
+    private let frameQueue = DispatchQueue(label: "chunk.frames", qos: .userInteractive)
+    private let baker = DispatchQueue(label: "chunk.bake", qos: .userInitiated)
+    private let work = DispatchQueue(label: "chunk.develop", qos: .userInitiated)
     private let lock = NSLock()
     private var sharedRecipe: Recipe?
     private var sharedPunch: CGFloat = 1
-    private var lut: LUT?
+    private var sharedZoom: CGFloat = 1
+    private var sharedAids = Aids()
+    private var frameCount = 0
     private var punchReset: DispatchWorkItem?
 
     private static let allShutter: [(String, Double)] = {
@@ -99,19 +151,28 @@ final class Camera: NSObject, ObservableObject {
     private static let allISO = [25, 32, 40, 50, 64, 80, 100, 125, 160, 200, 250, 320, 400, 500, 640, 800,
                                  1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6400]
 
-    private static var lutFile: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("my.cube")
-    }
+    private static let whiteStops = Array(stride(from: 2600, through: 9000, by: 200))
 
     override init() {
         super.init()
-        if let text = try? String(contentsOf: Self.lutFile, encoding: .utf8), let saved = LUT(text: text) {
-            lut = saved
-            lutName = UserDefaults.standard.string(forKey: "lutName") ?? "Loaded"
-        } else if lookID == Look.lutID {
-            lookID = "plain"
+        looks = Look.all + LUTLibrary.shared.ids.map(Look.find)
+        if !looks.contains(where: { $0.id == lookID }) { lookID = "plain" }
+        if remember, let saved = UserDefaults.standard.dictionary(forKey: "dials") as? [String: Int] {
+            for d in [Dial.exposure] + Dial.finish {
+                if let i = saved[d.rawValue] { position[d] = min(max(i, 0), labels(d).count - 1) }
+            }
+            bias = Float((position[.exposure] ?? 9) - 9) / 3
         }
+        if flash == .torch { flash = .off }
+        lastShot = roll.shots.first.flatMap { roll.thumbnail($0) }
+        shareAids()
         rebuild()
+    }
+
+    private func rememberDials() {
+        let kept = remember ? [Dial.exposure] + Dial.finish : []
+        let values = Dictionary(uniqueKeysWithValues: kept.map { ($0.rawValue, position[$0] ?? $0.home) })
+        UserDefaults.standard.set(values, forKey: "dials")
     }
 
     // MARK: Starting and stopping
@@ -119,7 +180,7 @@ final class Camera: NSObject, ObservableObject {
     func start() {
         AVCaptureDevice.requestAccess(for: .video) { allowed in
             guard allowed else {
-                DispatchQueue.main.async { self.problem = "Clunk needs the camera. Turn it on in Settings, Clunk, Camera." }
+                DispatchQueue.main.async { self.problem = "Chunk Camera needs the camera. Turn it on in Settings, Chunk Camera." }
                 return
             }
             self.queue.async {
@@ -137,7 +198,7 @@ final class Camera: NSObject, ObservableObject {
             self.meter = nil
             if self.session.isRunning { self.session.stopRunning() }
         }
-        torch = false
+        if flash == .torch { flash = .off }
     }
 
     private func configure(front: Bool, ultra: Bool) {
@@ -164,8 +225,9 @@ final class Camera: NSObject, ObservableObject {
             if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
             if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
         }
+        frontInUse = front
+        turnPreview()
         if let connection = videoOutput.connection(with: .video) {
-            if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = front
@@ -179,8 +241,10 @@ final class Camera: NSObject, ObservableObject {
         wantedDuration = nil
         wantedISO = nil
         wantedFocus = nil
+        wantedWhite = nil
         applyExposure()
         applyFocus()
+        applyWhite()
 
         let format = next.activeFormat
         let shortest = format.minExposureDuration.seconds
@@ -190,7 +254,9 @@ final class Camera: NSObject, ObservableObject {
         let isos = custom ? Self.allISO.filter { Float($0) >= format.minISO && Float($0) <= format.maxISO } : []
         let focusable = next.isFocusModeSupported(.locked) && next.isLockingFocusWithCustomLensPositionSupported
         let rawAvailable = bayerFormat() != nil
+        let whiteable = next.isWhiteBalanceModeSupported(.locked) && next.isLockingWhiteBalanceWithCustomDeviceGainsSupported
         let light = next.hasTorch
+        let flashes = next.hasFlash
         let ultraExists = AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil
         DispatchQueue.main.async {
             self.problem = nil
@@ -198,10 +264,13 @@ final class Camera: NSObject, ObservableObject {
             self.isoStops = isos
             self.canFocus = focusable
             self.hasRAW = rawAvailable
+            self.canWhite = whiteable
             self.hasTorch = light
+            self.hasFlash = flashes
             self.hasUltra = ultraExists
-            self.torch = false
-            for d in [Dial.shutter, .iso, .focus] { self.position[d] = 0 }
+            if self.flash == .torch { self.flash = .off }
+            for d in Dial.byHand { self.position[d] = 0 }
+            self.shareAids()
         }
     }
 
@@ -209,28 +278,77 @@ final class Camera: NSObject, ObservableObject {
         photoOutput.availableRawPhotoPixelFormatTypes.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
     }
 
-    // MARK: Lenses and light
+    // MARK: Turning the phone
 
-    func choose(_ next: Lens) {
-        let wasUltra = lens == .ultra
-        lens = next
-        rebuild()
-        if wasUltra != (next == .ultra) {
-            queue.async { self.configure(front: false, ultra: next == .ultra) }
+    /// How far camera frames must turn to stand upright on a screen held this way.
+    private static func angle(_ way: UIInterfaceOrientation, front: Bool) -> CGFloat {
+        switch way {
+        case .landscapeRight: return front ? 180 : 0
+        case .landscapeLeft: return front ? 0 : 180
+        default: return 90
         }
     }
 
+    func screenTurned(_ way: UIInterfaceOrientation) {
+        guard way != .unknown, way != interface else { return }
+        interface = way
+        queue.async {
+            self.screen = way
+            self.turnPreview()
+        }
+    }
+
+    private func turnPreview() {
+        let angle = Self.angle(screen, front: frontInUse)
+        guard let connection = videoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
+    }
+
+    // MARK: Lenses and light
+
+    static let maxZoom: CGFloat = 8
+
+    /// The lens button that matches the current zoom.
+    var lens: Lens { ultra ? .ultra : zoom >= 1.95 ? .crop : .wide }
+    var zoomLabel: String {
+        let factor = zoom * (ultra ? 0.5 : 1)
+        let text = String(format: "%.1f", Double(factor))
+        return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text.hasPrefix("0") ? String(text.dropFirst()) : text) + "×"
+    }
+
+    func choose(_ next: Lens) {
+        let wasUltra = ultra
+        ultra = next == .ultra
+        setZoom(next == .crop ? 2 : 1)
+        if wasUltra != ultra {
+            let wanted = ultra
+            queue.async { self.configure(front: false, ultra: wanted) }
+        }
+    }
+
+    func setZoom(_ value: CGFloat) {
+        zoom = min(max(value, 1), Self.maxZoom)
+        lock.lock()
+        sharedZoom = zoom
+        lock.unlock()
+    }
+
     func flip() {
+        if flash == .torch { nextFlash() }
         front.toggle()
-        lens = .wide
-        rebuild()
+        ultra = false
+        setZoom(1)
         let side = front
         queue.async { self.configure(front: side, ultra: false) }
     }
 
-    func toggleTorch() {
-        torch.toggle()
-        let on = torch
+    /// Steps through the flash settings this camera has. The last one is a steady light:
+    /// the torch on the back, or the screen itself for selfies.
+    func nextFlash() {
+        let choices = Flash.allCases.filter { $0 == .off || ($0 == .torch ? hasTorch || front : hasFlash) }
+        flash = choices[((choices.firstIndex(of: flash) ?? 0) + 1) % choices.count]
+        UserDefaults.standard.set(flash == .torch ? "off" : flash.rawValue, forKey: "flash")
+        let on = flash == .torch
         withDevice { if $0.hasTorch, $0.isTorchModeSupported(on ? .on : .off) { $0.torchMode = on ? .on : .off } }
     }
 
@@ -242,7 +360,31 @@ final class Camera: NSObject, ObservableObject {
         }
     }
 
-    // MARK: The knob
+    // MARK: The wheels
+
+    var dials: [Dial] { (manual ? Dial.byHand : []) + [.exposure] + Dial.finish }
+
+    func setManual(_ on: Bool) {
+        manual = on
+        if on {
+            dial = shutterStops.isEmpty ? .exposure : .shutter
+        } else {
+            for d in Dial.byHand where position[d] != 0 {
+                position[d] = 0
+                send(d)
+            }
+            if !dials.contains(dial) { dial = .exposure }
+        }
+    }
+
+    /// Moves to a neighbouring look. Returns false at either end of the list.
+    func stepLook(_ steps: Int) -> Bool {
+        let now = looks.firstIndex { $0.id == lookID } ?? 0
+        let next = min(max(now + steps, 0), looks.count - 1)
+        guard next != now else { return false }
+        lookID = looks[next].id
+        return true
+    }
 
     func labels(_ d: Dial) -> [String] {
         switch d {
@@ -254,7 +396,9 @@ final class Camera: NSObject, ObservableObject {
             guard canFocus else { return ["Fixed"] }
             let middle: [String] = (1...49).map { "\($0 * 2)" }
             return ["Auto", "Near"] + middle + ["Far"]
-        case .warmth: return (-10...10).map { $0 > 0 ? "+\($0)" : "\($0)" }
+        case .white: return ["Auto"] + (canWhite ? Self.whiteStops.map { "\($0)" } : [])
+        case .range: return ["Off", "Low", "Medium", "High"]
+        case .warmth, .tint: return (-10...10).map { $0 > 0 ? "+\($0)" : "\($0)" }
         case .strength: return (0...20).map { "\($0 * 5)%" }
         case .grain: return (0...10).map(String.init)
         }
@@ -265,8 +409,8 @@ final class Camera: NSObject, ObservableObject {
         return all[min(max(position[d] ?? 0, 0), all.count - 1)]
     }
 
-    /// Moves the current dial. Returns false when it is already at its end stop.
-    func turn(_ steps: Int) -> Bool {
+    /// Moves a dial. Returns false when it is already at its end stop.
+    func turn(_ dial: Dial, _ steps: Int) -> Bool {
         let now = position[dial] ?? 0
         let next = min(max(now + steps, 0), labels(dial).count - 1)
         guard next != now else { return false }
@@ -275,7 +419,7 @@ final class Camera: NSObject, ObservableObject {
         return true
     }
 
-    func reset() {
+    func reset(_ dial: Dial) {
         position[dial] = dial.home
         send(dial)
     }
@@ -295,9 +439,14 @@ final class Camera: NSObject, ObservableObject {
             let value = i > 0 ? Float(i - 1) / 50 : nil
             queue.async { self.wantedFocus = value; self.applyFocus() }
             magnify(value != nil)
-        case .warmth, .strength, .grain:
+            shareAids()
+        case .white:
+            let value = i > 0 && i <= Self.whiteStops.count ? Float(Self.whiteStops[i - 1]) : nil
+            queue.async { self.wantedWhite = value; self.applyWhite() }
+        case .warmth, .tint, .strength, .grain, .range:
             rebuild()
         }
+        rememberDials()
     }
 
     /// Enlarges the viewfinder while the focus knob is moving.
@@ -353,6 +502,22 @@ final class Camera: NSObject, ObservableObject {
         }
     }
 
+    private func applyWhite() {
+        guard let d = device, (try? d.lockForConfiguration()) != nil else { return }
+        defer { d.unlockForConfiguration() }
+        if let kelvin = wantedWhite {
+            guard d.isWhiteBalanceModeSupported(.locked), d.isLockingWhiteBalanceWithCustomDeviceGainsSupported else { return }
+            var gains = d.deviceWhiteBalanceGains(for: .init(temperature: kelvin, tint: 0))
+            let top = d.maxWhiteBalanceGain
+            gains.redGain = min(max(gains.redGain, 1), top)
+            gains.greenGain = min(max(gains.greenGain, 1), top)
+            gains.blueGain = min(max(gains.blueGain, 1), top)
+            d.setWhiteBalanceModeLocked(with: gains, completionHandler: nil)
+        } else if d.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            d.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+    }
+
     /// Reads the light meter, and steers whichever of shutter or ISO is still on Auto.
     private func startMeter() {
         guard meter == nil else { return }
@@ -393,15 +558,23 @@ final class Camera: NSObject, ObservableObject {
 
     /// Focuses and meters on a tapped spot. `point` is 0...1 across the visible viewfinder, from the top left.
     func aim(at point: CGPoint) {
-        guard let recipe = currentRecipe().0 else { return }
-        // Undo the crop to get back to the full 3:4 frame.
-        let full: CGFloat = 0.75
+        // Undo the crop to get back to the full camera frame.
+        let wide = interface.isLandscape
+        let full: CGFloat = wide ? 4.0 / 3 : 3.0 / 4
+        let shape = wide ? 1 / ratioValue : ratioValue
         var w: CGFloat = 1
         var h: CGFloat = 1
-        if full > recipe.ratio { w = recipe.ratio / full } else { h = full / recipe.ratio }
-        let x = 0.5 + (point.x - 0.5) * w / recipe.zoom
-        let y = 0.5 + (point.y - 0.5) * h / recipe.zoom
-        let spot = CGPoint(x: y, y: front ? x : 1 - x)
+        if full > shape { w = shape / full } else { h = full / shape }
+        var x = 0.5 + (point.x - 0.5) * w / zoom
+        let y = 0.5 + (point.y - 0.5) * h / zoom
+        if front { x = 1 - x }
+        // Then undo the turn that stood the frame upright, because focus points use the sensor's own axes.
+        let spot: CGPoint
+        switch Self.angle(interface, front: front) {
+        case 0: spot = CGPoint(x: x, y: y)
+        case 180: spot = CGPoint(x: 1 - x, y: 1 - y)
+        default: spot = CGPoint(x: y, y: 1 - x)
+        }
         withDevice { d in
             if self.wantedFocus == nil, d.isFocusPointOfInterestSupported, d.isFocusModeSupported(.continuousAutoFocus) {
                 d.focusPointOfInterest = spot
@@ -419,50 +592,65 @@ final class Camera: NSObject, ObservableObject {
     // MARK: Looks
 
     private func rebuild() {
-        let look = Look.all.first { $0.id == lookID } ?? Look.all[0]
-        let warmth = Float((position[.warmth] ?? 10) - 10) / 10
-        let strength = Float(position[.strength] ?? 20) / 20
-        let grain = Float(position[.grain] ?? 2) / 10
-        let ratio = ratioValue
-        let zoom: CGFloat = lens == .crop ? 2 : 1
-        let stamp = self.stamp
-        let lut = self.lut
-        work.async {
-            let cube = Cube.bake(look: look, lut: lut, warmth: warmth, strength: strength)
-            let recipe = Recipe(cube: cube, vignette: look.vignette * strength, grain: grain, ratio: ratio, zoom: zoom, stamp: stamp)
+        var edit = Edit()
+        edit.look = lookID
+        edit.warmth = Float((position[.warmth] ?? 10) - 10) / 10
+        edit.tint = Float((position[.tint] ?? 10) - 10) / 10
+        edit.strength = Float(position[.strength] ?? 20) / 20
+        edit.grain = Float(position[.grain] ?? 2) / 10
+        edit.range = position[.range] ?? 0
+        edit.ratio = ratioValue
+        edit.stamp = stamp
+        baker.async {
+            let recipe = Recipe(edit)
             self.lock.lock()
             self.sharedRecipe = recipe
             self.lock.unlock()
         }
     }
 
-    private func currentRecipe() -> (Recipe?, CGFloat) {
+    private func shareAids() {
+        let aids = Aids(zebra: zebra, peaking: peaking && (position[.focus] ?? 0) > 0, histogram: histogram)
+        lock.lock()
+        sharedAids = aids
+        lock.unlock()
+    }
+
+    private func current() -> (recipe: Recipe?, punch: CGFloat, aids: Aids) {
         lock.lock()
         defer { lock.unlock() }
-        return (sharedRecipe, sharedPunch)
+        var recipe = sharedRecipe
+        recipe?.edit.zoom = sharedZoom
+        return (recipe, sharedPunch, sharedAids)
     }
 
     func loadLUT(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let text = try? String(contentsOf: url, encoding: .utf8), let loaded = LUT(text: text) else {
-            notice = "That isn’t a 3D .cube file Clunk can read"
+        guard let id = LUTLibrary.shared.add(url) else {
+            notice = "That isn’t a 3D .cube file Chunk can read"
             return
         }
-        try? text.write(to: Self.lutFile, atomically: true, encoding: .utf8)
-        UserDefaults.standard.set(url.lastPathComponent, forKey: "lutName")
-        lut = loaded
-        lutName = url.lastPathComponent
-        lookID = Look.lutID
+        looks = Look.all + LUTLibrary.shared.ids.map(Look.find)
+        lookID = id
         notice = "LUT loaded"
+    }
+
+    func removeLUT(_ id: String) {
+        LUTLibrary.shared.remove(id)
+        looks.removeAll { $0.id == id }
+        if lookID == id { lookID = "plain" }
     }
 
     // MARK: Taking the photo
 
     func shoot() {
-        guard let recipe = currentRecipe().0 else { return }
-        let wantsRAW = raw
-        let mirror = front
+        guard var recipe = current().recipe else { return }
+        // The selfie viewfinder is always a mirror. The photo can match it or show you as others see you.
+        recipe.edit.flip = front && mirror
+        let keepRAW = raw
+        let natural = self.natural
+        let heic = self.heic
+        let flashMode: AVCaptureDevice.FlashMode = flash == .on ? .on : flash == .auto ? .auto : .off
+        let shot = recipe
         queue.async {
             guard self.session.isRunning, let connection = self.photoOutput.connection(with: .video) else { return }
             if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture,
@@ -471,7 +659,7 @@ final class Camera: NSObject, ObservableObject {
             }
             let jpeg: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.jpeg]
             let settings: AVCapturePhotoSettings
-            let rawFormat = wantsRAW ? self.bayerFormat() : nil
+            let rawFormat = keepRAW || natural ? self.bayerFormat() : nil
             if let rawFormat {
                 settings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat, processedFormat: jpeg)
             } else {
@@ -480,51 +668,60 @@ final class Camera: NSObject, ObservableObject {
             // RAW and hand-set exposures skip multi-frame processing, so you get the exposure you dialled.
             let byHand = self.wantedDuration != nil || self.wantedISO != nil
             settings.photoQualityPrioritization = rawFormat != nil || byHand ? .speed : .balanced
+            if self.photoOutput.supportedFlashModes.contains(flashMode) { settings.flashMode = flashMode }
 
             let id = settings.uniqueID
-            let job = PhotoJob { jpeg, dng in
+            let job = PhotoJob { photo, dng in
                 self.queue.async { self.jobs[id] = nil }
-                self.finish(jpeg: jpeg, dng: dng, recipe: recipe, mirror: mirror, wantedRAW: rawFormat != nil)
+                self.finish(photo: photo, dng: dng, recipe: shot, natural: natural && dng != nil, heic: heic,
+                            keepRAW: keepRAW && rawFormat != nil)
             }
             self.jobs[id] = job
             self.photoOutput.capturePhoto(with: settings, delegate: job)
         }
     }
 
-    private func finish(jpeg: Data?, dng: Data?, recipe: Recipe, mirror: Bool, wantedRAW: Bool) {
+    private func finish(photo: Data?, dng: Data?, recipe: Recipe, natural: Bool, heic: Bool, keepRAW: Bool) {
         work.async {
-            guard let jpeg, let done = Grader.develop(jpeg, recipe: recipe, mirror: mirror) else {
+            let date = Date()
+            guard let photo, let done = Grader.develop(photo: photo, dng: dng, natural: natural, recipe: recipe,
+                                                       heic: heic, date: date) else {
                 DispatchQueue.main.async { self.notice = "That one didn’t take. Try again" }
                 return
             }
-            let thumb = UIImage(data: done)?.preparingThumbnail(of: CGSize(width: 240, height: 240))
+            let thumb = UIImage(data: done)?.preparingThumbnail(of: Roll.fit(done, side: 900))
             DispatchQueue.main.async { self.lastShot = thumb }
-            self.save(done, dng: dng, wantedRAW: wantedRAW)
+            self.roll.add(photo: photo, dng: natural ? dng : nil, thumb: thumb, edit: recipe.edit, natural: natural, date: date)
+            PhotoSaver.save(done, dng: keepRAW ? dng : nil) { problem in
+                if let problem {
+                    self.notice = problem
+                } else if keepRAW {
+                    self.notice = dng == nil ? "Saved, but without the RAW file" : "Saved photo and RAW"
+                }
+            }
         }
     }
+}
 
-    private func save(_ jpeg: Data, dng: Data?, wantedRAW: Bool) {
+/// Adds finished pictures to Photos.
+enum PhotoSaver {
+    /// Calls `done` on the main thread, with a message if the picture wasn't saved.
+    static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { self.notice = "Not saved. Allow Photos in Settings, Clunk" }
+                DispatchQueue.main.async { done("Not saved. Allow Photos in Settings, Chunk Camera") }
                 return
             }
             PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: jpeg, options: nil)
+                request.addResource(with: .photo, data: picture, options: nil)
                 if let dng {
                     let options = PHAssetResourceCreationOptions()
                     options.uniformTypeIdentifier = "com.adobe.raw-image"
                     request.addResource(with: .alternatePhoto, data: dng, options: options)
                 }
             } completionHandler: { saved, _ in
-                DispatchQueue.main.async {
-                    if !saved {
-                        self.notice = "Photos couldn’t save that one"
-                    } else if wantedRAW {
-                        self.notice = dng == nil ? "Saved, but without the RAW file" : "Saved photo and RAW"
-                    }
-                }
+                DispatchQueue.main.async { done(saved ? nil : "Photos couldn’t save that one") }
             }
         }
     }
@@ -533,10 +730,15 @@ final class Camera: NSObject, ObservableObject {
 extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let (recipe, punch) = currentRecipe()
+        let (recipe, punch, aids) = current()
         guard let recipe else { return }
-        let image = Grader.apply(recipe, to: CIImage(cvPixelBuffer: buffer), punch: punch)
-        DispatchQueue.main.async { self.onFrame?(image) }
+        let image = Grader.preview(CIImage(cvPixelBuffer: buffer), recipe, punch: punch, aids: aids)
+        frameCount += 1
+        if aids.histogram > 0, frameCount % 6 == 0 {
+            let lists = Grader.histogram(image.clean, mono: aids.histogram == 2)
+            DispatchQueue.main.async { self.scope.lists = lists }
+        }
+        DispatchQueue.main.async { self.onFrame?(image.shown) }
     }
 }
 
