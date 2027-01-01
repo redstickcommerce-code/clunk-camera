@@ -153,7 +153,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "the gallery turns with the phone")
         snap("9 lab landscape")
         element("Keep changes").tap()
-        app.buttons["Done"].tap()
+        app.buttons["Camera"].tap()
         sleep(2)
         XCTAssertLessThan(app.frame.width, app.frame.height, "the camera screen stands upright again")
         snap("L back from gallery")
