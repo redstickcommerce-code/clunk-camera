@@ -49,11 +49,11 @@ final class SavingTests: XCTestCase {
         }
     }
 
-    func testBadRAWStillSavesThePhoto() throws {
+    /// Photos may take or refuse a broken RAW file, but the photo itself must be saved either way.
+    func testBrokenRAWNeverLosesThePhoto() throws {
         let saved = expectation(description: "saved")
         PhotoSaver.save(try cameraPhoto(), dng: Data("not a RAW file".utf8)) { problem in
-            XCTAssertEqual(problem, "Saved, but without the RAW file")
-            print("RAW log:", UserDefaults.standard.string(forKey: PhotoSaver.problemKey) ?? "none")
+            XCTAssertTrue(problem == nil || problem == "Saved, but without the RAW file", problem ?? "")
             saved.fulfill()
         }
         wait(for: [saved], timeout: 30)
@@ -62,22 +62,11 @@ final class SavingTests: XCTestCase {
     func testRefusalGivesAReason() {
         let refused = expectation(description: "refused")
         PhotoSaver.save(Data("not a picture".utf8), dng: nil) { problem in
-            XCTAssertTrue(problem?.hasPrefix("Photos refused that one (") == true, problem ?? "no message")
+            XCTAssertEqual(problem, "Photos refused that one (photo: PHPhotosErrorDomain 3302)")
+            XCTAssertTrue(UserDefaults.standard.string(forKey: PhotoSaver.problemKey)?.hasSuffix("plain photo: unreadable") == true)
+            UserDefaults.standard.removeObject(forKey: PhotoSaver.problemKey)
             refused.fulfill()
         }
         wait(for: [refused], timeout: 30)
-    }
-
-    /// How pictures were handed over before, with the camera's private notes still attached.
-    func testOldWayForComparison() throws {
-        let photo = try cameraPhoto()
-        let tried = expectation(description: "tried")
-        PHPhotoLibrary.shared().performChanges {
-            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: photo, options: nil)
-        } completionHandler: { saved, error in
-            print("OLD WAY saved:", saved, error.map { "\($0 as NSError)" } ?? "")
-            tried.fulfill()
-        }
-        wait(for: [tried], timeout: 30)
     }
 }

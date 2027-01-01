@@ -905,11 +905,13 @@ final class Camera: NSObject, ObservableObject {
 enum PhotoSaver {
     /// Where the last refusal is kept, for Settings to show.
     static let problemKey = "saveProblem"
-    private typealias Attempt = (name: String, note: String?, fill: () throws -> Void)
+    /// `ready` gets the picture into shape and returns the change to make, or nil if it can't.
+    /// Photos must never be asked for an empty change: with add-only permission, iOS closes the app.
+    private typealias Attempt = (name: String, note: String?, ready: () -> (() -> Void)?)
 
     /// Calls `done` on the main thread, with a message if something went wrong.
     static func save(movie: URL, done: @escaping (String?) -> Void) {
-        run([("video", nil, { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil) })], done)
+        run([("video", nil, { { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil) } })], done)
     }
 
     static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
@@ -925,16 +927,19 @@ enum PhotoSaver {
         var attempts: [Attempt] = []
         if dng != nil {
             attempts.append(("photo and RAW", nil, {
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, fileURL: file, options: nil)
-                request.addResource(with: .alternatePhoto, fileURL: rawFile, options: nil)
+                {
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .photo, fileURL: file, options: nil)
+                    request.addResource(with: .alternatePhoto, fileURL: rawFile, options: nil)
+                }
             }))
         }
         let note = dng == nil ? nil : "Saved, but without the RAW file"
-        attempts.append(("photo", note, { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil) }))
+        attempts.append(("photo", note, { { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil) } }))
         attempts.append(("plain photo", note, {
-            guard let image = UIImage(data: picture) else { throw CocoaError(.fileReadCorruptFile) }
-            PHAssetChangeRequest.creationRequestForAsset(from: image)
+            // Encoded afresh, with none of the camera's notes.
+            guard let plain = UIImage(data: picture)?.jpegData(compressionQuality: 0.94) else { return nil }
+            return { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: plain, options: nil) }
         }))
         run(attempts) { problem in
             try? FileManager.default.removeItem(at: folder)
@@ -954,21 +959,21 @@ enum PhotoSaver {
 
     private static func attempt(_ attempts: [Attempt], log: [String], _ done: @escaping (String?) -> Void) {
         guard let now = attempts.first else {
-            let codes = log.last.map { " (\($0))" } ?? ""
+            let codes = log.first.map { " (\($0))" } ?? ""
             finish("Photos refused that one\(codes)", log: log.joined(separator: "\n"), done)
             return
         }
-        var thrown: Error?
-        PHPhotoLibrary.shared().performChanges {
-            do { try now.fill() } catch { thrown = error }
-        } completionHandler: { saved, error in
-            if saved, thrown == nil {
+        func next(_ line: String) {
+            NSLog("Clunk save failed, %@", line)
+            attempt(Array(attempts.dropFirst()), log: log + [line], done)
+        }
+        guard let change = now.ready() else { return next("\(now.name): unreadable") }
+        PHPhotoLibrary.shared().performChanges(change) { saved, error in
+            if saved {
                 finish(now.note, log: log.isEmpty ? nil : log.joined(separator: "\n") + "\nsaved as \(now.name)", done)
             } else {
-                let why = (thrown ?? error) as NSError?
-                let line = "\(now.name): \(why?.domain ?? "no reason") \(why?.code ?? 0)"
-                NSLog("Clunk save failed, %@", line)
-                attempt(Array(attempts.dropFirst()), log: log + [line], done)
+                let why = error as NSError?
+                next("\(now.name): \(why?.domain ?? "no reason") \(why?.code ?? 0)")
             }
         }
     }
