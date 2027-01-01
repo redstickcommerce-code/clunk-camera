@@ -180,7 +180,7 @@ struct LabView: View {
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 picture.frame(maxWidth: .infinity, maxHeight: .infinity)
-                controls.frame(width: wide ? 330 : nil)
+                controls(short: wide).frame(width: wide ? 330 : nil)
             }
         }
         .background(Color.black.ignoresSafeArea())
@@ -272,13 +272,14 @@ struct LabView: View {
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 12) {
-            Text(tag).font(.system(size: 15, weight: .medium, design: .monospaced)).lineLimit(1)
+    /// `short` leaves out the tag, which there is no height for sideways.
+    private func controls(short: Bool) -> some View {
+        VStack(spacing: short ? 6 : 12) {
+            if !short { Text(tag).font(.system(size: 15, weight: .medium, design: .monospaced)).lineLimit(1)
                 .foregroundStyle(tab == .style ? .black : .white)
                 .padding(.horizontal, 9).frame(height: 32)
                 .background(tab == .style ? accent : .clear, in: RoundedRectangle(cornerRadius: 4))
-                .accessibilityHidden(true)
+                .accessibilityHidden(true) }
             tabs
             Group {
                 switch tab {
@@ -309,7 +310,7 @@ struct LabView: View {
         }
         .font(.system(size: 15, weight: .semibold, design: .rounded))
         .foregroundStyle(.white)
-        .padding(.vertical, 10)
+        .padding(.vertical, short ? 4 : 10)
     }
 
     private func corner(_ icon: String, _ name: String, back: Color, ink: Color, action: @escaping () -> Void) -> some View {

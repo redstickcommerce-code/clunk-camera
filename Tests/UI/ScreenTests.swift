@@ -67,6 +67,7 @@ final class ScreenTests: XCTestCase {
         element("Manual controls").tap()
         XCTAssertTrue(element("ISO setting").waitForExistence(timeout: 2))
         element("ISO setting").tap()
+        sleep(1)
         XCTAssertTrue(element("ISO").exists, "the right wheel should follow the chosen setting")
         snap("C manual landscape")
         element("Controls").tap()
@@ -116,7 +117,11 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(element("Pick Up").waitForExistence(timeout: 3))
         sleep(1)
         snap("G picker")
-        app.buttons["Moss"].tap()
+        // Each tap brings the next card into view.
+        for name in ["Lagoon", "Chalk", "Plum", "Moss"] {
+            app.buttons[name].tap()
+            sleep(1)
+        }
         sleep(1)
         snap("H moss")
         element("Pick Up").tap()
@@ -152,6 +157,7 @@ final class ScreenTests: XCTestCase {
         sleep(2)
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "the gallery turns with the phone")
         snap("9 lab landscape")
+        XCTAssertLessThanOrEqual(element("Keep changes").frame.maxY, app.frame.maxY, "the tick should fit sideways")
         element("Keep changes").tap()
         app.buttons["Camera"].tap()
         sleep(2)

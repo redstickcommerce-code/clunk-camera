@@ -487,10 +487,10 @@ struct ContentView: View {
     @ViewBuilder private var topWheel: some View {
         let size = CGSize(width: 156, height: 118)
         if let dial = topDial {
-            Wheel(axis: .horizontal, color: skin.lit, ground: ground, size: size, name: dial.rawValue, value: camera.label(dial),
+            Wheel(axis: .horizontal, color: skin.keyLow, ground: ground, size: size, name: dial.rawValue, value: camera.label(dial),
                   step: { camera.turn(dial, $0) }, reset: { camera.reset(dial) }, moved: { show(.top) })
         } else {
-            Wheel(axis: .horizontal, color: skin.lit, ground: ground, size: size, name: "Look", value: Look.find(camera.lookID).name,
+            Wheel(axis: .horizontal, color: skin.keyLow, ground: ground, size: size, name: "Look", value: Look.find(camera.lookID).name,
                   step: { camera.stepLook($0) }, reset: { camera.lookID = "plain" }, moved: { show(.top) })
         }
     }
