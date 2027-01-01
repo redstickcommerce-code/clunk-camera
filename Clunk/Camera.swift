@@ -18,6 +18,22 @@ enum Dial: String, CaseIterable, Identifiable {
         }
     }
 
+    var icon: String {
+        switch self {
+        case .exposure: return "plusminus"
+        case .shutter: return "camera.aperture"
+        case .iso: return "square.grid.2x2.fill"
+        case .white: return "thermometer.medium"
+        case .focus: return "scope"
+        case .strength: return "circle.lefthalf.filled"
+        case .warmth: return "sun.max.fill"
+        case .tint: return "drop.fill"
+        case .grain: return "circle.grid.3x3.fill"
+        case .range: return "sun.haze.fill"
+        case .wear: return "recordingtape"
+        }
+    }
+
     /// Set by hand in Manual, and always on Auto otherwise.
     static let byHand: [Dial] = [.shutter, .iso, .white, .focus]
     static let finish: [Dial] = [.strength, .warmth, .tint, .grain, .range]
@@ -92,7 +108,7 @@ final class Camera: NSObject, ObservableObject {
         didSet { UserDefaults.standard.set(peaking, forKey: "peaking"); shareAids() }
     }
     /// 0 off, 1 colour, 2 mono.
-    @Published var histogram: Int = UserDefaults.standard.integer(forKey: "histogram") {
+    @Published var histogram: Int = UserDefaults.standard.object(forKey: "histogram") as? Int ?? 1 {
         didSet { UserDefaults.standard.set(histogram, forKey: "histogram"); shareAids() }
     }
     /// Keeps the exposure and finish dials for the next launch.
@@ -118,8 +134,10 @@ final class Camera: NSObject, ObservableObject {
     static let ratios: [(String, CGFloat)] = [("3:4", 3.0 / 4), ("2:3", 2.0 / 3), ("1:1", 1), ("9:16", 9.0 / 16)]
     var ratioValue: CGFloat { Self.ratios.first { $0.0 == ratio }?.1 ?? 0.75 }
 
-    /// Which way up the screen is. Changed only on the main thread.
-    private(set) var interface: UIInterfaceOrientation = .portrait
+    /// Live meter readings, shown while a dial is on Auto.
+    @Published private(set) var live: [Dial: String] = [:]
+    /// How far a hand-set exposure is from what the meter wants.
+    @Published private(set) var meterNote: String?
 
     /// Receives each finished viewfinder frame on the main thread.
     var onFrame: ((CIImage) -> Void)?
@@ -140,8 +158,6 @@ final class Camera: NSObject, ObservableObject {
     private var wantedISO: Float?
     private var wantedFocus: Float?
     private var wantedWhite: Float?
-    private var frontInUse = false
-    private var screen: UIInterfaceOrientation = .portrait
     private var filming = false
     private let audioOutput = AVCaptureAudioDataOutput()
 
@@ -163,6 +179,7 @@ final class Camera: NSObject, ObservableObject {
     private var sharedZoom: CGFloat = 1
     private var sharedAids = Aids()
     private var sharedTape: Tape?
+    private var sharedHold = Hold.upright
     private var frameCount = 0
     private var punchReset: DispatchWorkItem?
 
@@ -282,9 +299,9 @@ final class Camera: NSObject, ObservableObject {
             if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
             if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
         }
-        frontInUse = front
-        turnPreview()
         if let connection = videoOutput.connection(with: .video) {
+            // The screen never turns, so frames always stand upright on a phone held upright.
+            if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
                 connection.isVideoMirrored = front
@@ -390,7 +407,6 @@ final class Camera: NSObject, ObservableObject {
         recording = true
         recorded = 0
         Clicks.shared.muted = true
-        ScreenLock.hold(interface)
         setPunch(1)
         let turnBack = front && !mirror
         frameQueue.async {
@@ -403,7 +419,6 @@ final class Camera: NSObject, ObservableObject {
         guard recording else { return }
         recording = false
         Clicks.shared.muted = false
-        ScreenLock.release()
         let task = UIApplication.shared.beginBackgroundTask()
         frameQueue.async {
             self.recordingWanted = false
@@ -449,28 +464,13 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: Turning the phone
 
-    /// How far camera frames must turn to stand upright on a screen held this way.
-    private static func angle(_ way: UIInterfaceOrientation, front: Bool) -> CGFloat {
-        switch way {
-        case .landscapeRight: return front ? 180 : 0
-        case .landscapeLeft: return front ? 0 : 180
-        default: return 90
-        }
-    }
-
-    func screenTurned(_ way: UIInterfaceOrientation) {
-        guard way != .unknown, way != interface, !recording else { return }
-        interface = way
-        queue.async {
-            self.screen = way
-            self.turnPreview()
-        }
-    }
-
-    private func turnPreview() {
-        let angle = Self.angle(screen, front: frontInUse)
-        guard let connection = videoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(angle) else { return }
-        connection.videoRotationAngle = angle
+    /// Movies, tape effects and the histogram follow the way the phone is held. A movie can't change shape
+    /// halfway, so turning is ignored while one records.
+    func held(_ hold: Hold) {
+        guard !recording else { return }
+        lock.lock()
+        sharedHold = hold
+        lock.unlock()
     }
 
     // MARK: Lenses and light
@@ -479,20 +479,25 @@ final class Camera: NSObject, ObservableObject {
 
     /// The lens button that matches the current zoom.
     var lens: Lens { ultra ? .ultra : zoom >= 1.95 ? .crop : .wide }
+    /// True when the zoom sits between lenses.
+    var pinched: Bool { abs(zoom - (lens == .crop && !front ? 2 : 1)) > 0.05 }
     var zoomLabel: String {
         let factor = zoom * (ultra ? 0.5 : 1)
         let text = String(format: "%.1f", Double(factor))
         return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text.hasPrefix("0") ? String(text.dropFirst()) : text) + "×"
     }
 
-    func choose(_ next: Lens) {
-        let wasUltra = ultra
-        ultra = next == .ultra
+    /// Every stop on the lens drum, top to bottom. `nil` is the selfie camera.
+    var lensStops: [Lens?] { [nil] + Lens.allCases.filter { $0 != .ultra || hasUltra } }
+
+    func use(_ next: Lens?) {
+        let side = next == nil, wide = next == .ultra
+        let change = side != front || wide != ultra
+        if side != front, flash == .torch { setFlash(.off) }
+        front = side
+        ultra = wide
         setZoom(next == .crop ? 2 : 1)
-        if wasUltra != ultra {
-            let wanted = ultra
-            queue.async { self.configure(front: false, ultra: wanted) }
-        }
+        if change { queue.async { self.configure(front: side, ultra: wide) } }
     }
 
     func setZoom(_ value: CGFloat) {
@@ -502,22 +507,35 @@ final class Camera: NSObject, ObservableObject {
         lock.unlock()
     }
 
-    func flip() {
-        if flash == .torch { nextFlash() }
-        front.toggle()
-        ultra = false
-        setZoom(1)
-        let side = front
-        queue.async { self.configure(front: side, ultra: false) }
+    /// The flash settings this camera has. The last one is a steady light: the torch on the back,
+    /// or the screen itself for selfies.
+    private var flashes: [Flash] {
+        Flash.allCases.filter { $0 == .off || ($0 == .torch ? hasTorch || front : hasFlash && !video) }
     }
 
-    /// Steps through the flash settings this camera has. The last one is a steady light:
-    /// the torch on the back, or the screen itself for selfies.
     func nextFlash() {
-        let choices = Flash.allCases.filter { $0 == .off || ($0 == .torch ? hasTorch || front : hasFlash && !video) }
-        flash = choices[((choices.firstIndex(of: flash) ?? 0) + 1) % choices.count]
-        UserDefaults.standard.set(flash == .torch ? "off" : flash.rawValue, forKey: "flash")
-        let on = flash == .torch
+        let choices = flashes
+        setFlash(choices[((choices.firstIndex(of: flash) ?? 0) + 1) % choices.count])
+    }
+
+    /// Slides between off and the flash setting used last. Returns false if this camera has no light.
+    func toggleFlash() -> Bool {
+        guard flash == .off else {
+            setFlash(.off)
+            return true
+        }
+        let choices = flashes.filter { $0 != .off }
+        let last = Flash(rawValue: UserDefaults.standard.string(forKey: "flashOn") ?? "") ?? .on
+        guard let next = choices.contains(last) ? last : choices.contains(.on) ? Flash.on : choices.last else { return false }
+        setFlash(next)
+        return true
+    }
+
+    private func setFlash(_ next: Flash) {
+        flash = next
+        UserDefaults.standard.set(next == .torch ? "off" : next.rawValue, forKey: "flash")
+        if next != .off { UserDefaults.standard.set(next.rawValue, forKey: "flashOn") }
+        let on = next == .torch
         withDevice { if $0.hasTorch, $0.isTorchModeSupported(on ? .on : .off) { $0.torchMode = on ? .on : .off } }
     }
 
@@ -723,31 +741,38 @@ final class Camera: NSObject, ObservableObject {
         }
 
         let speed = duration >= 0.28 ? String(format: "%.1fs", duration) : "1/\(Int((1 / duration).rounded()))"
-        var text = "\(speed)   ISO \(Int(iso.rounded()))"
-        if manual { text += String(format: "   Meter %+.1f", offset) }
-        DispatchQueue.main.async { if self.readout != text { self.readout = text } }
+        var now: [Dial: String] = [.shutter: speed, .iso: "\(Int(iso.rounded()))"]
+        if d.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
+            var gains = d.deviceWhiteBalanceGains
+            let top = d.maxWhiteBalanceGain
+            gains.redGain = min(max(gains.redGain, 1), top)
+            gains.greenGain = min(max(gains.greenGain, 1), top)
+            gains.blueGain = min(max(gains.blueGain, 1), top)
+            let kelvin = d.temperatureAndTintValues(for: gains).temperature
+            if kelvin.isFinite { now[.white] = "\(Int((kelvin / 50).rounded()) * 50)" }
+        }
+        let text = "\(speed)   ISO \(Int(iso.rounded()))"
+        let note = manual ? String(format: "Meter %+.1f", offset) : nil
+        DispatchQueue.main.async {
+            if self.readout != text { self.readout = text }
+            if self.live != now { self.live = now }
+            if self.meterNote != note { self.meterNote = note }
+        }
     }
 
     /// Focuses and meters on a tapped spot. `point` is 0...1 across the visible viewfinder, from the top left.
     func aim(at point: CGPoint) {
         // Undo the crop to get back to the full camera frame.
-        let wide = interface.isLandscape
-        let sensor: CGFloat = video ? 9.0 / 16 : 3.0 / 4
-        let full: CGFloat = wide ? 1 / sensor : sensor
-        let shape = wide ? 1 / ratioValue : ratioValue
+        let full: CGFloat = video ? 9.0 / 16 : 3.0 / 4
+        let shape = ratioValue
         var w: CGFloat = 1
         var h: CGFloat = 1
         if full > shape { w = shape / full } else { h = full / shape }
         var x = 0.5 + (point.x - 0.5) * w / zoom
         let y = 0.5 + (point.y - 0.5) * h / zoom
         if front { x = 1 - x }
-        // Then undo the turn that stood the frame upright, because focus points use the sensor's own axes.
-        let spot: CGPoint
-        switch Self.angle(interface, front: front) {
-        case 0: spot = CGPoint(x: x, y: y)
-        case 180: spot = CGPoint(x: 1 - x, y: 1 - y)
-        default: spot = CGPoint(x: y, y: 1 - x)
-        }
+        // Focus points use the sensor's own axes, a quarter turn from the frame.
+        let spot = CGPoint(x: y, y: 1 - x)
         withDevice { d in
             if self.wantedFocus == nil, d.isFocusPointOfInterestSupported, d.isFocusModeSupported(.continuousAutoFocus) {
                 d.focusPointOfInterest = spot
@@ -909,23 +934,25 @@ enum PhotoSaver {
     }
 }
 
-/// Stops the screen turning while a video records, because a movie can't change shape halfway.
+/// The camera screen stays fixed like a real camera body. Only the gallery and settings turn with the phone.
 enum ScreenLock {
-    private(set) static var allowed: UIInterfaceOrientationMask = .allButUpsideDown
+    private(set) static var allowed: UIInterfaceOrientationMask = .portrait
 
-    static func hold(_ way: UIInterfaceOrientation) {
-        allowed = way == .landscapeLeft ? .landscapeLeft : way == .landscapeRight ? .landscapeRight : .portrait
-        refresh()
-    }
-
-    static func release() {
-        allowed = .allButUpsideDown
+    static func free(_ on: Bool) {
+        allowed = on ? .allButUpsideDown : .portrait
         refresh()
     }
 
     private static func refresh() {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
-            scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            for window in scene.windows {
+                var top = window.rootViewController
+                while let now = top {
+                    now.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    top = now.presentedViewController
+                }
+            }
+            if allowed == .portrait { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
         }
     }
 }
@@ -944,9 +971,10 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         guard let recipe else { return }
         lock.lock()
         let tape = sharedTape
+        let hold = sharedHold
         lock.unlock()
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let base = Grader.shape(CIImage(cvPixelBuffer: buffer), recipe.edit, punch: recordingWanted ? 1 : punch)
+        let base = Grader.shape(Grader.stand(CIImage(cvPixelBuffer: buffer), hold), recipe.edit, punch: recordingWanted ? 1 : punch)
         var clean = Grader.grade(base, recipe)
 
         // The selfie viewfinder stays a mirror even when the movie isn't one.
@@ -965,7 +993,7 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
             let kept = record(flipRecording ? play(movie) : clean, at: time)
             if let kept, !flipRecording, kept.extent.size == clean.extent.size { shown = kept }
         }
-        shown = Grader.draw(aids, on: shown, base: base)
+        shown = Grader.lay(Grader.draw(aids, on: shown, base: base), hold)
 
         frameCount += 1
         if aids.histogram > 0, frameCount % 6 == 0 {

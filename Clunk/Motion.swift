@@ -1,7 +1,41 @@
 import CoreMotion
 import SwiftUI
 
-/// How the phone is being held. Drives the level line and the light that slides across the camera body.
+/// Which way the phone is turned. The number is how far symbols turn clockwise to stay readable.
+enum Hold: Int, CaseIterable {
+    /// `left` means the top of the phone points left.
+    case upright = 0, left = 90, right = -90
+    var sideways: Bool { self != .upright }
+    var angle: Angle { .degrees(Double(rawValue)) }
+}
+
+/// Publishes only when the phone is turned, so the camera screen isn't redrawn for every small movement.
+final class Stance: ObservableObject {
+    static let shared = Stance()
+    @Published fileprivate(set) var hold = Hold.upright
+    private var watching = false
+
+    /// Gravity works even with Portrait Orientation Lock on. Without a motion sensor, ask iOS instead.
+    fileprivate func watchSystem() {
+        guard !watching else { return }
+        watching = true
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
+            switch UIDevice.current.orientation {
+            case .portrait: self.hold = .upright
+            case .landscapeLeft: self.hold = .left
+            case .landscapeRight: self.hold = .right
+            default: break
+            }
+        }
+    }
+
+    fileprivate func read(degrees: Double) {
+        for next in Hold.allCases where next != hold && abs(degrees - Double(next.rawValue)) < 30 { hold = next }
+    }
+}
+
+/// Small movements of the phone. Drives the level line and the light that slides across the camera body.
 final class Motion: ObservableObject {
     static let shared = Motion()
     /// Which way the light falls, -1...1 across and down.
@@ -11,7 +45,8 @@ final class Motion: ObservableObject {
     private let manager = CMMotionManager()
 
     func start() {
-        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
+        guard manager.isDeviceMotionAvailable else { return Stance.shared.watchSystem() }
+        guard !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 30
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let g = motion?.gravity else { return }
@@ -27,6 +62,7 @@ final class Motion: ObservableObject {
             let turn = atan2(g.x, -g.y) * 180 / .pi
             // Measured from the nearest upright or sideways hold.
             next = turn - (turn / 90).rounded() * 90
+            if abs(g.z) < 0.8 { Stance.shared.read(degrees: -turn) }
         }
         if (next == nil) != (roll == nil) || abs((next ?? 0) - (roll ?? 0)) > 0.15 { roll = next }
         let fall = CGSize(width: g.x, height: -g.z)

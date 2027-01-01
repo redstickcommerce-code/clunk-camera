@@ -5,13 +5,14 @@ struct SettingsView: View {
     @ObservedObject var camera: Camera
     @AppStorage("skin") private var skinID = "Raspberry"
     @AppStorage(Skin.customKey) private var customSkin = ""
-    @AppStorage("gridStyle") private var grid = GridStyle.off
+    @AppStorage("gridStyle") private var grid = GridStyle.thirds
     @AppStorage("level") private var level = true
     @AppStorage("review") private var review = false
     @AppStorage("leftWheel") private var leftWheel = ""
     @AppStorage(Clicks.modeKey) private var sounds = 1
     @Environment(\.dismiss) private var dismiss
     @State private var picking = false
+    @State private var choosing = false
 
     private var imported: [Look] { camera.looks.filter { $0.id.hasPrefix(Look.lutPrefix) } }
 
@@ -19,6 +20,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Camera body") {
+                    Button("Choose your camera") { choosing = true }
                     Picker("Colour", selection: $skinID) {
                         ForEach(Skin.all) { Text($0.id).tag($0.id) }
                         Text("My own").tag(Skin.customID)
@@ -28,7 +30,7 @@ struct SettingsView: View {
                         ColorPicker("Buttons", selection: custom(1), supportsOpacity: false)
                         ColorPicker("Accent", selection: custom(2), supportsOpacity: false)
                     }
-                    Picker("Left wheel", selection: $leftWheel) {
+                    Picker("Top wheel", selection: $leftWheel) {
                         Text("Looks").tag("")
                         ForEach([Dial.exposure] + Dial.finish) { Text($0.rawValue).tag($0.rawValue) }
                     }
@@ -92,6 +94,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .fullScreenCover(isPresented: $choosing) { BodyPicker() }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.data, .plainText]) { result in
                 if case .success(let url) = result {
                     camera.loadLUT(url)

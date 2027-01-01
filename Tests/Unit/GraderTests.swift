@@ -52,6 +52,20 @@ final class GraderTests: XCTestCase {
         XCTAssertGreaterThan(pixel(Grader.shape(both, edit), 390, 100)[0], 200, "panning left shows the left")
     }
 
+    func testStandingFramesUp() {
+        // With the top of the phone pointing left, its right-hand side is up.
+        let frame = CIImage(color: .red).cropped(to: CGRect(x: 300, y: 0, width: 300, height: 800))
+            .composited(over: CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 600, height: 800)))
+        for (hold, x, y) in [(Hold.left, 400.0, 550.0), (.right, 400.0, 50.0)] {
+            let stood = Grader.stand(frame, hold)
+            XCTAssertEqual(stood.extent, CGRect(x: 0, y: 0, width: 800, height: 600))
+            XCTAssertGreaterThan(pixel(stood, x, y)[0], 200, "\(hold)")
+            let back = Grader.lay(stood, hold)
+            XCTAssertEqual(back.extent, frame.extent)
+            XCTAssertGreaterThan(pixel(back, 550, 400)[0], 200, "\(hold) should come back as it was")
+        }
+    }
+
     func testPlainLookKeepsTones() {
         for v in [0.1, 0.5, 0.9] {
             let p = pixel(Grader.grade(solid(v), Recipe(Edit())), 700, 500)

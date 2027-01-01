@@ -11,7 +11,6 @@ struct Viewfinder: UIViewRepresentable {
 
     func makeUIView(context: Context) -> FrameView {
         let view = FrameView()
-        view.onTurn = { [weak camera] in camera?.screenTurned($0) }
         view.onTwoFingerTap = onTwoFingerTap
         camera.onFrame = { [weak view] in view?.show($0) }
         let buttons = AVCaptureEventInteraction { event in
@@ -30,7 +29,6 @@ final class FrameView: MTKView {
     private let commands: MTLCommandQueue?
     private let painter: CIContext?
     private var image: CIImage?
-    var onTurn: ((UIInterfaceOrientation) -> Void)?
     var onTwoFingerTap: (() -> Void)?
 
     init() {
@@ -55,8 +53,6 @@ final class FrameView: MTKView {
     required init(coder: NSCoder) { fatalError("Not used") }
 
     func show(_ next: CIImage) {
-        // Checked every frame because turning from one landscape side to the other changes no sizes.
-        if let way = window?.windowScene?.interfaceOrientation { onTurn?(way) }
         image = next
         draw()
     }

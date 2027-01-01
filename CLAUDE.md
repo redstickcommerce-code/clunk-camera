@@ -98,14 +98,16 @@ With a free Apple Account, the app has to be reinstalled every 7 days. Never ask
 |---|---|
 | `project.yml` | XcodeGen project: bundle ID, iOS version, permission messages |
 | `.github/workflows/build.yml` | Cloud build that produces an unsigned IPA |
-| `Clunk/Camera.swift` | Capture session, RAW, manual controls, lenses, rotation, metering, saving to Photos |
+| `Clunk/Camera.swift` | Capture session, RAW, manual controls, lenses, metering, saving to Photos |
 | `Clunk/Grader.swift` | `Edit` and `Recipe`, crop, look, HDR, grain, zebra, peaking, histogram, RAW developing, file output |
 | `Clunk/Looks.swift` | The film looks, the `.cube` LUT reader and the LUT library |
 | `Clunk/Viewfinder.swift` | Metal preview, volume-button shutter, screen rotation reports |
-| `Clunk/ContentView.swift` | The main screen, upright and sideways |
+| `Clunk/ContentView.swift` | The main screen: fixed controls around the picture, and the tray |
+| `Clunk/Controls.swift` | Buttons, flash slide, lens drum, scales and the Lab's rulers |
+| `Clunk/BodyPicker.swift` | The "choose your camera" screen |
 | `Clunk/Tape.swift`, `Clunk/Recorder.swift` | VHS filter and movie writing |
 | `Clunk/Wheel.swift` | The rolling wheels |
-| `Clunk/Motion.swift` | Level line and tilt lighting |
+| `Clunk/Motion.swift` | How the phone is held, level line and tilt lighting |
 | `Clunk/Skin.swift`, `Clunk/SettingsView.swift` | Body colours and settings |
 | `Clunk/Roll.swift`, `Clunk/Gallery.swift` | Saved originals, gallery, Lab, activity |
 | `Clunk/Shortcuts.swift` | Siri and Action button |

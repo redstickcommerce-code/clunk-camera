@@ -53,6 +53,26 @@ enum Grader {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     static let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
 
+    // MARK: Holding the phone
+
+    /// Stands a frame from the upright-only screen the right way up for how the phone is held.
+    static func stand(_ image: CIImage, _ hold: Hold) -> CIImage {
+        switch hold {
+        case .upright: return image
+        case .left: return toOrigin(image.oriented(.left))
+        case .right: return toOrigin(image.oriented(.right))
+        }
+    }
+
+    /// Undoes `stand`, ready for the screen.
+    static func lay(_ image: CIImage, _ hold: Hold) -> CIImage {
+        switch hold {
+        case .upright: return image
+        case .left: return toOrigin(image.oriented(.right))
+        case .right: return toOrigin(image.oriented(.left))
+        }
+    }
+
     // MARK: Shape
 
     private static func toOrigin(_ image: CIImage) -> CIImage {

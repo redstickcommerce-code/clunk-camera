@@ -139,6 +139,11 @@ private struct Thumb: View {
     }
 }
 
+private enum LabTab: String, CaseIterable, Identifiable {
+    case exposure = "Exposure", style = "Style", tone = "Tone", color = "Color", crop = "Crop"
+    var id: String { rawValue }
+}
+
 /// Changes a shot's look without touching the original.
 struct LabView: View {
     @ObservedObject var roll: Roll
@@ -160,6 +165,11 @@ struct LabView: View {
     @State private var confirmDelete = false
     @State private var zoomStart: CGFloat?
     @State private var panStart: CGPoint?
+    @State private var tab = LabTab.style
+    /// The edit as it was when this photo opened, for the cross.
+    @State private var before = Edit()
+    @State private var beforeNatural = false
+    private let accent = Color(hex: 0xF5B53F)
 
     private var shot: Shot? { roll.shots.first { $0.id == id } }
     private var place: Int { ids.firstIndex(of: id) ?? 0 }
@@ -170,12 +180,22 @@ struct LabView: View {
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 picture.frame(maxWidth: .infinity, maxHeight: .infinity)
-                controls.frame(width: wide ? 320 : nil, height: wide ? nil : geo.size.height * 0.46)
+                controls.frame(width: wide ? 330 : nil)
             }
         }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
         .navigationTitle("Lab")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(.black, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { saveCopy() } label: { Image(systemName: "square.and.arrow.down") }
+                    .disabled(saving).accessibilityLabel("Save a copy to Photos")
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { go(-1) } label: { Image(systemName: "chevron.left") }.disabled(place == 0).accessibilityLabel("Newer photo")
                 Button { go(1) } label: { Image(systemName: "chevron.right") }.disabled(place >= ids.count - 1).accessibilityLabel("Older photo")
@@ -194,6 +214,8 @@ struct LabView: View {
         .onChange(of: id, initial: true) { _, _ in
             edit = shot?.edit ?? Edit()
             natural = shot?.natural ?? false
+            before = edit
+            beforeNatural = natural
         }
         .task(id: RenderKey(id: id, natural: natural, edit: edit)) { await render() }
         .onDisappear { keep(id) }
@@ -251,66 +273,177 @@ struct LabView: View {
     }
 
     private var controls: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(looks) { look in
-                            Button { edit.look = look.id } label: { LookChip(look: look, on: edit.look == look.id, skin: Skin.all[3]) }
-                        }
-                    }
+        VStack(spacing: 12) {
+            Text(tag).font(.system(size: 15, weight: .medium, design: .monospaced)).lineLimit(1)
+                .foregroundStyle(tab == .style ? .black : .white)
+                .padding(.horizontal, 9).frame(height: 32)
+                .background(tab == .style ? accent : .clear, in: RoundedRectangle(cornerRadius: 4))
+                .accessibilityHidden(true)
+            tabs
+            Group {
+                switch tab {
+                case .exposure: exposurePage
+                case .style: stylePage
+                case .tone: tonePage
+                case .color: colorPage
+                case .crop: cropPage
                 }
-                slider("Strength", $edit.strength, 0...1)
-                slider("Exposure", $edit.exposure, -3...3)
-                slider("Warmth", $edit.warmth, -1...1)
-                slider("Tint", $edit.tint, -1...1)
-                slider("Grain", $edit.grain, 0...1)
-                Picker("HDR", selection: $edit.range) {
-                    Text("HDR off").tag(0)
-                    Text("Low").tag(1)
-                    Text("Medium").tag(2)
-                    Text("High").tag(3)
-                }
-                .pickerStyle(.segmented)
-                Picker("Shape", selection: $edit.ratio) {
-                    Text("Original").tag(CGFloat(0))
-                    ForEach(Camera.ratios, id: \.0) { Text($0.0).tag($0.1) }
-                }
-                .pickerStyle(.segmented)
-                HStack(spacing: 10) {
-                    Text("Straighten").frame(width: 78, alignment: .leading)
-                    Slider(value: $edit.straighten, in: -15...15)
-                    Text(String(format: "%.1f°", edit.straighten)).monospacedDigit().frame(width: 48, alignment: .trailing)
-                }
-                HStack {
-                    Button { edit.turns = (edit.turns + 1) % 4 } label: { Label("Rotate", systemImage: "rotate.right") }
-                    Spacer()
-                    Button { edit.flip.toggle() } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
-                    Spacer()
-                    Button("Undo all") {
-                        edit = shot?.taken ?? Edit()
-                        natural = shot?.hasDNG ?? false
-                    }
-                }
-                Toggle("Date stamp", isOn: $edit.stamp)
-                if shot?.hasDNG == true { Toggle("Natural processing", isOn: $natural) }
-                Button { saveCopy() } label: {
-                    Text(saving ? "Saving…" : "Save a copy to Photos").fontWeight(.bold).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent).disabled(saving)
             }
-            .font(.system(size: 14, weight: .medium, design: .rounded))
-            .padding(14)
+            .frame(height: 146, alignment: .top)
+            HStack {
+                corner("xmark", "Cancel changes", back: Color(white: 0.14), ink: .white) {
+                    edit = before
+                    natural = beforeNatural
+                    dismiss()
+                }
+                Spacer()
+                Button("Undo all") {
+                    edit = shot?.taken ?? Edit()
+                    natural = shot?.hasDNG ?? false
+                }
+                .foregroundStyle(.white.opacity(0.7))
+                Spacer()
+                corner("checkmark", "Keep changes", back: accent, ink: .black) { dismiss() }
+            }
+            .padding(.horizontal, 32)
+        }
+        .font(.system(size: 15, weight: .semibold, design: .rounded))
+        .foregroundStyle(.white)
+        .padding(.vertical, 10)
+    }
+
+    private func corner(_ icon: String, _ name: String, back: Color, ink: Color, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.key()
+            action()
+        } label: {
+            Image(systemName: icon).font(.system(size: 24, weight: .heavy)).foregroundStyle(ink)
+                .frame(width: 64, height: 64).background(back, in: Circle())
+        }
+        .accessibilityLabel(name)
+    }
+
+    /// What the open page is set to.
+    private var tag: String {
+        switch tab {
+        case .exposure: return String(format: "%+.1f", edit.exposure)
+        case .style: return Look.find(edit.look).name.uppercased()
+        case .tone: return "HDR " + ["OFF", "LOW", "MEDIUM", "HIGH"][min(max(edit.range, 0), 3)]
+        case .color: return percent(Double(edit.warmth)) + " | " + percent(Double(edit.tint))
+        case .crop: return String(format: "%.1f°", edit.straighten)
         }
     }
 
-    private func slider(_ name: String, _ value: Binding<Float>, _ range: ClosedRange<Float>) -> some View {
-        HStack(spacing: 10) {
-            Text(name).frame(width: 78, alignment: .leading)
-            Slider(value: value, in: range).accessibilityLabel(name)
-            Text(range.upperBound == 1 ? "\(Int((value.wrappedValue * 100).rounded()))" : String(format: "%+.1f", value.wrappedValue))
-                .monospacedDigit().frame(width: 48, alignment: .trailing)
+    private var tabs: some View {
+        ScrollViewReader { scroller in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 24) {
+                    ForEach(LabTab.allCases) { t in
+                        Button(t.rawValue) {
+                            Haptics.key()
+                            tab = t
+                        }
+                        .font(.system(size: 21, weight: .heavy, design: .rounded))
+                        .foregroundStyle(tab == t ? .white : .white.opacity(0.45))
+                        .frame(height: 44)
+                        .accessibilityAddTraits(tab == t ? .isSelected : [])
+                        .id(t)
+                    }
+                }
+                .padding(.horizontal, 24)
+            }
+            .onAppear { scroller.scrollTo(tab, anchor: .center) }
+            .onChange(of: tab) { _, now in withAnimation { scroller.scrollTo(now, anchor: .center) } }
         }
+        .frame(height: 44)
+    }
+
+    // MARK: Pages
+
+    private var exposurePage: some View {
+        VStack(spacing: 8) {
+            ruler("Exposure", "plusminus", number($edit.exposure), -3...3, 0.1) { String(format: "%+.1f", $0) }
+            if shot?.hasDNG == true { Toggle("Natural processing", isOn: $natural).tint(accent).padding(.horizontal, 24) }
+        }
+    }
+
+    private var stylePage: some View {
+        VStack(spacing: 8) {
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 14) {
+                        ForEach(looks) { look in
+                            Button {
+                                Haptics.key()
+                                edit.look = look.id
+                                withAnimation { scroller.scrollTo(look.id, anchor: .center) }
+                            } label: { LookTile(look: look, on: edit.look == look.id) }
+                                .accessibilityLabel(look.name)
+                                .accessibilityAddTraits(edit.look == look.id ? .isSelected : [])
+                                .id(look.id)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                }
+                .onAppear { scroller.scrollTo(edit.look, anchor: .center) }
+                .onChange(of: id) { _, _ in scroller.scrollTo(edit.look, anchor: .center) }
+            }
+            .frame(height: 88)
+            ruler("Strength", "circle.lefthalf.filled", number($edit.strength), 0...1, 0.02, home: 1, percent)
+        }
+    }
+
+    private var tonePage: some View {
+        VStack(spacing: 14) {
+            Picker("HDR", selection: $edit.range) {
+                Text("HDR off").tag(0)
+                Text("Low").tag(1)
+                Text("Medium").tag(2)
+                Text("High").tag(3)
+            }
+            .pickerStyle(.segmented).padding(.horizontal, 24)
+            ruler("Grain", "circle.grid.3x3.fill", number($edit.grain), 0...1, 0.02, percent)
+        }
+    }
+
+    private var colorPage: some View {
+        VStack(spacing: 14) {
+            ruler("Warmth", "thermometer.medium", number($edit.warmth), -1...1, 0.02, percent)
+            ruler("Tint", "drop.fill", number($edit.tint), -1...1, 0.02, percent)
+        }
+    }
+
+    private var cropPage: some View {
+        VStack(spacing: 8) {
+            Picker("Shape", selection: $edit.ratio) {
+                Text("Original").tag(CGFloat(0))
+                ForEach(Camera.ratios, id: \.0) { Text($0.0).tag($0.1) }
+            }
+            .pickerStyle(.segmented).padding(.horizontal, 24)
+            ruler("Straighten", "level", $edit.straighten, -15...15, 0.5) { String(format: "%.1f°", $0) }
+            HStack {
+                Button { edit.turns = (edit.turns + 1) % 4 } label: { Label("Rotate", systemImage: "rotate.right") }
+                Spacer()
+                Button { edit.flip.toggle() } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                Spacer()
+                Button { edit.stamp.toggle() } label: { Label("Date", systemImage: edit.stamp ? "calendar.circle.fill" : "calendar") }
+                    .foregroundStyle(edit.stamp ? accent : .white)
+                    .accessibilityLabel("Date stamp").accessibilityAddTraits(edit.stamp ? .isSelected : [])
+            }
+            .frame(height: 44).padding(.horizontal, 24)
+        }
+    }
+
+    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))" }
+
+    private func number(_ value: Binding<Float>) -> Binding<Double> {
+        Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Float($0) })
+    }
+
+    private func ruler(_ name: String, _ icon: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double,
+                       home: Double = 0, _ text: @escaping (Double) -> String) -> some View {
+        Ruler(name: name, icon: icon, value: value, range: range, step: step, home: home, text: text, color: accent)
+            .padding(.horizontal, 16)
     }
 
     // MARK: Work
@@ -395,6 +528,25 @@ struct LabView: View {
     private func say(_ text: String) {
         message = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if message == text { message = nil } }
+    }
+}
+
+/// A look as a little box of film.
+private struct LookTile: View {
+    let look: Look
+    let on: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color(hex: look.swatch.1).frame(height: 14)
+            LinearGradient(colors: [Color(hex: look.swatch.0), Color(hex: look.swatch.1)], startPoint: .top, endPoint: .bottom)
+            Text(look.name).font(.system(size: 11, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(.white).padding(.horizontal, 3).frame(maxWidth: .infinity).frame(height: 20).background(Color(white: 0.16))
+        }
+        .frame(width: 60, height: 78)
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .padding(4)
+        .overlay { if on { RoundedRectangle(cornerRadius: 11).strokeBorder(.white, lineWidth: 3) } }
     }
 }
 

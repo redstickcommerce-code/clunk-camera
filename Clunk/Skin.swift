@@ -78,6 +78,9 @@ struct Skin: Identifiable {
         self.pop = pop
     }
 
+    /// Small controls, darker than the body they sit in.
+    var dark: Color { deep.shaded(-0.55) }
+
     /// Readable text on the accent colour.
     var onPop: Color { pop.isLight ? .black : .white }
 }

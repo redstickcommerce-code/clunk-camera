@@ -7,7 +7,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
-        app.launchArguments = ["-seedRoll", "-look", "porch"]
+        app.launchArguments = ["-seedRoll", "-look", "porch", "-pickedBody", "YES"]
         app.launch()
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = board.buttons["Allow"]
@@ -25,20 +25,24 @@ final class ScreenTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
-    private func roll(_ wheel: XCUIElement, up: Bool) {
-        let a = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.85 : 0.15))
-        let b = wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.25 : 0.75))
-        a.press(forDuration: 0.05, thenDragTo: b, withVelocity: .slow, thenHoldForDuration: 0.2)
+    /// `up` is up for a standing wheel, and left for one lying flat.
+    private func roll(_ wheel: XCUIElement, up: Bool, flat: Bool = false) {
+        func spot(_ t: CGFloat) -> XCUICoordinate {
+            wheel.coordinate(withNormalizedOffset: flat ? CGVector(dx: t, dy: 0.5) : CGVector(dx: 0.5, dy: t))
+        }
+        spot(up ? 0.85 : 0.15).press(forDuration: 0.05, thenDragTo: spot(up ? 0.35 : 0.65), withVelocity: .slow, thenHoldForDuration: 0.2)
     }
 
     func testCameraScreen() {
-        let exposure = element("Exposure")
         XCTAssertTrue(element("Take photo").waitForExistence(timeout: 10))
         snap("1 portrait")
+        let names = ["Take photo", "Gallery", "Look", "Exposure", "Lens", "Flash", "Controls", "Manual controls"]
+        let places = names.map { element($0).frame }
+        for name in names { XCTAssertTrue(element(name).isHittable, "\(name) should be reachable") }
 
-        let wheel = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Exposure' AND value != nil AND value != ''")).firstMatch
-        XCTAssertTrue(exposure.exists && wheel.exists)
+        let wheel = element("Exposure")
         roll(wheel, up: true)
+        snap("2 exposure scale")
         let raised = wheel.value as? String ?? ""
         XCTAssertTrue(raised.hasPrefix("+"), "rolling up should brighten, got \(raised)")
         roll(wheel, up: false)
@@ -46,52 +50,79 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue((wheel.value as? String ?? "").hasPrefix("-"), "rolling down should darken")
         let look = element("Look")
         let before = look.value as? String
-        roll(look, up: true)
+        roll(look, up: true, flat: true)
         XCTAssertNotEqual(before, look.value as? String)
-        element("Manual controls").tap()
-        snap("2 manual")
 
+        // Turning the phone leaves every control where it was.
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(1)
-        XCTAssertGreaterThan(app.frame.width, app.frame.height, "screen should turn")
-        for name in ["Take photo", "Gallery", "Settings", "Look", "Manual controls"] {
-            XCTAssertTrue(element(name).isHittable, "\(name) should be reachable sideways")
+        XCTAssertLessThan(app.frame.width, app.frame.height, "the camera screen stays put")
+        for (name, old) in zip(names, places) {
+            let now = element(name).frame
+            XCTAssertEqual(now.midX, old.midX, accuracy: 1, name)
+            XCTAssertEqual(now.midY, old.midY, accuracy: 1, name)
         }
-        let middle = app.frame.midX
-        XCTAssertLessThan(element("Look").frame.maxX, middle)
-        XCTAssertGreaterThan(element("Take photo").frame.minX, middle)
-        // The lens and selfie buttons sit in the middle of the picture.
-        let lens = element("1 times lens").frame, selfie = element("Switch to selfie camera").frame
-        XCTAssertEqual((lens.minX + selfie.maxX) / 2, middle, accuracy: 20, "picture should be centred")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Exposure'")).firstMatch.isHittable,
-                      "the chosen setting should be in view after turning")
+        roll(wheel, up: true)
         snap("3 landscape")
+        element("Manual controls").tap()
+        XCTAssertTrue(element("ISO setting").waitForExistence(timeout: 2))
+        element("ISO setting").tap()
+        XCTAssertTrue(element("ISO").exists, "the right wheel should follow the chosen setting")
+        snap("C manual landscape")
+        element("Controls").tap()
+        sleep(1)
+        XCTAssertTrue(element("Settings").isHittable && element("Video mode").isHittable)
+        snap("D tray landscape")
+        element("Controls").tap()
         XCUIDevice.shared.orientation = .landscapeRight
         sleep(1)
+        roll(look, up: false, flat: true)
         snap("4 landscape other side")
         XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        snap("E manual")
+        element("Manual controls").tap()
+
+        let lens = element("Lens")
+        for _ in 0..<4 where lens.value as? String != "Selfie" { lens.tap() }
+        XCTAssertEqual(lens.value as? String, "Selfie")
+        element("Flash").tap()
         sleep(1)
-        element("Switch to selfie camera").tap()
-        XCTAssertTrue(element("Switch to back camera").waitForExistence(timeout: 2))
-        element("Flash, off").tap()
-        sleep(1)
+        XCTAssertEqual(element("Flash").value as? String, "torch")
         snap("5 selfie light")
-        element("Flash, torch").tap()
+        element("Flash").tap()
+        element("Controls").tap()
+        sleep(1)
+        snap("F tray")
         element("Video mode").tap()
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if board.buttons["Allow"].waitForExistence(timeout: 3) { board.buttons["Allow"].tap() }
         XCTAssertTrue(element("Record video").waitForExistence(timeout: 3))
         XCTAssertTrue(element("VHS filter").isHittable)
+        element("Controls").tap()
+        XCTAssertTrue(element("Tape wear setting").waitForExistence(timeout: 2))
+        sleep(1)
         snap("A video")
         XCUIDevice.shared.orientation = .landscapeLeft
         sleep(1)
-        XCTAssertTrue(element("Video mode").isHittable && element("Record video").isHittable)
         snap("B video landscape")
         XCUIDevice.shared.orientation = .portrait
         sleep(1)
+        element("Controls").tap()
         element("Settings").tap()
         sleep(1)
         snap("6 settings")
+        element("Choose your camera").tap()
+        XCTAssertTrue(element("Pick Up").waitForExistence(timeout: 3))
+        sleep(1)
+        snap("G picker")
+        app.buttons["Moss"].tap()
+        sleep(1)
+        snap("H moss")
+        element("Pick Up").tap()
+        app.buttons["Done"].tap()
+        sleep(1)
+        snap("I moss camera")
     }
 
     func testLab() {
@@ -107,8 +138,24 @@ final class ScreenTests: XCTestCase {
         bayou?.tap()
         sleep(2)
         snap("8 lab")
-        XCUIDevice.shared.orientation = .landscapeLeft
+        app.buttons["Color"].tap()
+        let warmth = element("Warmth")
+        XCTAssertTrue(warmth.waitForExistence(timeout: 2))
+        roll(warmth, up: true, flat: true)
+        XCTAssertNotEqual(warmth.value as? String, "0")
         sleep(1)
+        snap("J lab colour")
+        app.buttons["Crop"].tap()
+        sleep(1)
+        snap("K lab crop")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "the gallery turns with the phone")
         snap("9 lab landscape")
+        element("Keep changes").tap()
+        app.buttons["Done"].tap()
+        sleep(2)
+        XCTAssertLessThan(app.frame.width, app.frame.height, "the camera screen stands upright again")
+        snap("L back from gallery")
     }
 }

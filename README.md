@@ -23,8 +23,19 @@ Pick your team under Signing & Capabilities, plug in the iPhone and press Run.
 
 ## Controls
 
-Roll a wheel up or down, like the wheel on a mouse. The left wheel changes the look; the right wheel changes
-whichever dial is highlighted. Flick to spin, double-tap to reset.
+The controls stay where they are when you turn the phone. Only the symbols and text turn.
+
+| Control | What it does |
+|---|---|
+| Sliders button | Opens the tray: photo or video, VHS, RAW, flash mode, timer, shape, looks, every dial and settings |
+| A/M button | Auto, or manual shutter, ISO, white balance and focus |
+| Top wheel | Changes the look. Settings can give it another job |
+| Flash slide | Down is on, up is off |
+| Lens drum | Tap or roll through selfie, .5, 1 and 2 |
+| Right wheel | Changes the setting outlined on the picture. Tap another setting to switch |
+| Thumbnail | Opens the gallery |
+
+Flick a wheel to spin it, double-tap to reset.
 
 | Dial | What it does |
 |---|---|
@@ -34,17 +45,13 @@ whichever dial is highlighted. Flick to spin, double-tap to reset.
 | Focus | Manual only. Or slide a finger up and down the picture |
 | Strength, Warmth, Tint, Grain, HDR | Change the finish, never the RAW file |
 
-The A/M switch shows or hides the manual dials. Pinch to zoom up to 8×. Tap to focus and meter. Tap with two fingers for
-the grid. The volume buttons take a photo. **Selfie** switches to the front camera, where the sun symbol on
-the flash button lights your face with the screen. Changing cameras puts the manual dials back on Auto.
+Pinch to zoom up to 8×. Tap to focus and meter. Tap with two fingers for the grid. The volume buttons take a photo.
+On the selfie camera, the flash slide lights your face with the screen. Changing cameras puts the manual dials back on Auto.
 
-The camera/video switch changes to video. Press the shutter to start and stop. **VHS** turns the tape filter on or off,
-and the Tape wear dial makes the tape cleaner or rougher. The screen stays put while recording.
+In video mode, press the shutter to start and stop. **VHS** in the tray turns the tape filter on or off, and Tape wear
+makes the tape cleaner or rougher.
 
-The thumbnail opens the roll. Its Lab changes any recent shot without touching the original, and brings in photos
-from the library.
-
-Sideways, the picture sits in the middle, with looks and settings on the left and the shutter on the right.
-Turn off the iPhone's Portrait Orientation Lock to use the sideways layout.
+The gallery's Lab changes any recent shot without touching the original, and brings in photos from the library.
+The tick keeps your changes and the cross drops them.
 
 Looks live in `Clunk/Looks.swift`.

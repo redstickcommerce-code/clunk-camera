@@ -2,10 +2,11 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var camera = Camera()
+    @ObservedObject private var stance = Stance.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage("skin") private var skinID = "Raspberry"
     @AppStorage(Skin.customKey) private var customSkin = ""
-    @AppStorage("gridStyle") private var grid = GridStyle.off
+    @AppStorage("gridStyle") private var grid = GridStyle.thirds
     @AppStorage("lastGrid") private var lastGrid = GridStyle.thirds
     @AppStorage("level") private var level = true
     @AppStorage("review") private var review = false
@@ -17,6 +18,12 @@ struct ContentView: View {
     @State private var spot: CGPoint?
     @State private var showSettings = false
     @State private var showGallery = false
+    @State private var showTray = false
+    @AppStorage("pickedBody") private var pickedBody = false
+    @State private var showPicker = false
+    /// The wheel being rolled, whose scale is on the picture.
+    @State private var rolling: Rolling?
+    @State private var rollingEnds: Task<Void, Never>?
     @State private var focusing = false
     @State private var focusCarry: CGFloat = 0
     @State private var pinchStart: CGFloat?
@@ -24,30 +31,35 @@ struct ContentView: View {
     @State private var savedBrightness: CGFloat?
 
     private var skin: Skin { Skin.named(skinID, custom: customSkin) }
+    private var hold: Hold { stance.hold }
+    /// The colour the controls are set into.
+    private var ground: Color { selfieLight ? .white : skin.body }
     /// The screen itself lights your face in selfie mode.
     private var selfieLight: Bool { camera.front && camera.flash == .torch }
 
     var body: some View {
         GeometryReader { geo in
-            let wide = geo.size.width > geo.size.height
-            // AnyLayout keeps the same viewfinder alive while the phone turns.
-            let layout = wide ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
-            layout {
-                if wide { leftColumn } else { topBar.disabled(camera.recording) }
-                viewfinder(wide: wide)
-                if wide { rightColumn } else { panel }
-            }
-            .padding(.horizontal, wide ? 0 : 12)
-            .padding(.vertical, 6)
-            .frame(width: geo.size.width, height: geo.size.height)
+            // Laid out once at iPhone 13 size, then scaled, so every control keeps its place on any phone.
+            let scale = min(min(geo.size.width, geo.size.height) / Self.face.width, max(geo.size.width, geo.size.height) / Self.face.height)
+            controls
+                .frame(width: Self.face.width, height: Self.face.height)
+                .scaleEffect(scale)
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
-        .background((selfieLight ? Color.white : skin.body).ignoresSafeArea())
+        .ignoresSafeArea()
+        .background(LinearGradient(colors: [ground.shaded(0.05), ground, ground.shaded(-0.12)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .foregroundStyle(skin.ink)
         .font(.system(size: 14, weight: .semibold, design: .rounded))
-        .overlay(alignment: .top) { noticeView }
         .sheet(isPresented: $showSettings) { SettingsView(camera: camera) }
         .fullScreenCover(isPresented: $showGallery) { GalleryView(camera: camera, roll: camera.roll) }
-        .onAppear { Haptics.prepare() }
+        .fullScreenCover(isPresented: $showPicker, onDismiss: { pickedBody = true }) { BodyPicker() }
+        .onChange(of: showGallery || showSettings) { _, open in ScreenLock.free(open) }
+        .onChange(of: stance.hold, initial: true) { _, now in camera.held(now) }
+        .onChange(of: camera.recording) { _, on in if !on { camera.held(stance.hold) } }
+        .onAppear {
+            Haptics.prepare()
+            if !pickedBody { showPicker = true }
+        }
         .onChange(of: phase, initial: true) { _, now in
             if now == .active {
                 camera.start()
@@ -66,38 +78,111 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: Requested.changed)) { _ in takeRequested() }
     }
 
-    // MARK: Keys
+    // MARK: The body
+
+    private static let face = CGSize(width: 390, height: 844)
+    private static let picture = CGSize(width: 327, height: 436)
+
+    /// Three columns above and below the picture. Nothing moves when the phone turns; only the symbols do.
+    private var controls: some View {
+        ZStack {
+            Text("Clunk").font(.system(size: 17, weight: .heavy, design: .rounded))
+                .foregroundStyle(ground.shaded(-0.35)).position(x: 195, y: 62).accessibilityHidden(true)
+            RoundKey(skin: skin, ground: ground, on: showTray, hold: hold, symbol: Text(Image(systemName: "slider.horizontal.3"))) {
+                withAnimation(.snappy(duration: 0.2)) { showTray.toggle() }
+            }
+            .disabled(camera.recording)
+            .accessibilityLabel("Controls").accessibilityValue(showTray ? "Open" : "Closed")
+            .position(x: 68.5, y: 73)
+            RoundKey(skin: skin, ground: ground, hold: hold, symbol: Text(camera.manual ? "M" : "A")) { camera.setManual(!camera.manual) }
+                .accessibilityLabel("Manual controls").accessibilityValue(camera.manual ? "On" : "Off")
+                .position(x: 68.5, y: 157)
+            topWheel.position(x: 195, y: 135)
+            FlashSlide(skin: skin, ground: ground, flash: camera.flash, symbol: flashSymbol, hold: hold) {
+                if camera.toggleFlash() { Haptics.key() } else { Haptics.endStop() }
+            }
+            .position(x: 321.5, y: 115)
+
+            viewfinder.frame(width: Self.picture.width, height: Self.picture.height).position(x: 195, y: 422)
+
+            LensDrum(skin: skin, ground: ground, stops: camera.lensStops, now: camera.front ? nil : camera.lens,
+                     zoom: camera.pinched ? camera.zoomLabel : nil, hold: hold) { camera.use($0) }
+                .disabled(camera.recording)
+                .position(x: 68.5, y: 686)
+            galleryButton.position(x: 68.5, y: 769)
+            shutter.position(x: 195, y: 728)
+            rightWheel.position(x: 321.5, y: 728)
+        }
+        .animation(.snappy(duration: 0.25), value: hold)
+    }
+
+    private var flashSymbol: String {
+        switch camera.flash {
+        case .off: return "bolt.slash.fill"
+        case .auto: return "bolt.badge.automatic.fill"
+        case .on: return "bolt.fill"
+        case .torch: return camera.front ? "sun.max.fill" : "flashlight.on.fill"
+        }
+    }
+
+    /// Lays a view over the picture the right way up for how the phone is held.
+    private func turned<V: View>(_ view: V) -> some View {
+        let p = Self.picture
+        return view
+            .frame(width: hold.sideways ? p.height : p.width, height: hold.sideways ? p.width : p.height)
+            .rotationEffect(hold.angle)
+            .frame(width: p.width, height: p.height)
+    }
+
+    // MARK: The tray
+
+    /// What the dedicated controls don't cover. Opens over the lower part of the picture.
+    private var tray: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                mode("Photo", "camera.fill", on: !camera.video) { camera.setVideo(false) }
+                mode("Video", "video.fill", on: camera.video) { camera.setVideo(true) }
+            }
+            HStack(spacing: 0) { keys }
+            looks
+            dials
+        }
+        .padding(10)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func mode(_ name: String, _ icon: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.key()
+            action()
+        } label: {
+            Label(name, systemImage: icon).frame(maxWidth: .infinity).frame(height: 44)
+                .background(on ? skin.pop : .white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                .foregroundStyle(on ? skin.onPop : .white)
+        }
+        .accessibilityLabel("\(name) mode").accessibilityAddTraits(on ? .isSelected : [])
+    }
 
     @ViewBuilder private var keys: some View {
         if camera.video {
             key(camera.vhs, "VHS filter") { camera.vhs.toggle() } label: { Text("VHS") }
-        } else if camera.hasRAW { key(camera.raw, "Save RAW") { camera.raw.toggle() } label: { Text("RAW") } }
-        key(camera.flash != .off, "Flash, \(camera.flash.rawValue)") { camera.nextFlash() } label: {
-            switch camera.flash {
-            case .off: Image(systemName: "bolt.slash.fill")
-            case .auto: Image(systemName: "bolt.badge.automatic.fill")
-            case .on: Image(systemName: "bolt.fill")
-            case .torch: Image(systemName: camera.front ? "sun.max.fill" : "flashlight.on.fill")
-            }
+            Spacer(minLength: 0)
+        } else if camera.hasRAW {
+            key(camera.raw, "Save RAW") { camera.raw.toggle() } label: { Text("RAW") }
+            Spacer(minLength: 0)
         }
+        key(camera.flash != .off, "Flash mode, \(camera.flash.rawValue)") { camera.nextFlash() } label: { Image(systemName: flashSymbol) }
+        Spacer(minLength: 0)
         key(timer > 0, "Self-timer") { timer = timer == 0 ? 3 : timer == 3 ? 10 : 0 } label: {
             if timer > 0 { Text("\(timer)s") } else { Image(systemName: "timer") }
         }
+        Spacer(minLength: 0)
         key(false, "Photo shape") {
             let all = Camera.ratios.map(\.0)
             camera.ratio = all[((all.firstIndex(of: camera.ratio) ?? 0) + 1) % all.count]
         } label: { Text(camera.ratio) }
-        key(false, "Settings") { showSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 6) {
-            Text("Clunk").font(.system(size: 23, weight: .heavy, design: .rounded))
-                .foregroundStyle(selfieLight ? skin.ink : skin.key).lineLimit(1).minimumScaleFactor(0.7)
-            Spacer(minLength: 0)
-            keys
-        }
-        .frame(height: 48)
+        Spacer(minLength: 0)
+        key(false, "Settings") { showSettings = true } label: { Image(systemName: "gearshape.fill") }
     }
 
     private func key<L: View>(_ on: Bool, _ name: String, action: @escaping () -> Void, @ViewBuilder label: () -> L) -> some View {
@@ -114,26 +199,23 @@ struct ContentView: View {
 
     // MARK: Viewfinder
 
-    private func viewfinder(wide: Bool) -> some View {
+    private var viewfinder: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 26).fill(Color(hex: 0x120A10))
+            RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x120A10))
             GeometryReader { geo in
                 ZStack {
                     Viewfinder(camera: camera, onVolumeButton: { shoot() }, onTwoFingerTap: { toggleGrid() })
-                    if grid != .off { GridLines(style: grid).stroke(.white.opacity(0.5), lineWidth: 1).allowsHitTesting(false) }
-                    if level { LevelLine(color: skin.pop) }
+                    if grid != .off { GridLines(style: grid).stroke(.white.opacity(0.35), lineWidth: 1).allowsHitTesting(false) }
+                    if level { LevelLine(color: skin.pop).rotationEffect(hold.angle) }
                     if let spot {
                         RoundedRectangle(cornerRadius: 18).stroke(skin.pop, lineWidth: 3)
                             .frame(width: 60, height: 60).position(spot).allowsHitTesting(false)
-                    }
-                    if focusing { focusScale }
-                    if reviewing, let shot = camera.lastShot {
-                        Color.black.overlay { Image(uiImage: shot).resizable().scaledToFit() }.onTapGesture { reviewing = false }
                     }
                     if blink { (selfieLight ? Color.white : .black).allowsHitTesting(false) }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture(coordinateSpace: .local) { point in
+                    guard !showTray else { return closeTray() }
                     spot = point
                     Haptics.key()
                     camera.aim(at: CGPoint(x: point.x / geo.size.width, y: point.y / geo.size.height))
@@ -142,83 +224,137 @@ struct ContentView: View {
                 .gesture(focusDrag)
                 .simultaneousGesture(pinch)
             }
-            .aspectRatio(wide ? 1 / camera.ratioValue : camera.ratioValue, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .padding(7)
+            .aspectRatio(camera.ratioValue, contentMode: .fit)
 
-            VStack {
-                HStack(alignment: .top) {
-                    if camera.histogram > 0 {
-                        HistogramView(scope: camera.scope)
-                            .onTapGesture { camera.histogram = camera.histogram == 1 ? 2 : 0 }
-                    }
-                    Spacer(minLength: 0)
-                    Text(camera.recording ? "●  \(camera.recorded / 60):\(String(format: "%02d", camera.recorded % 60))" : camera.readout)
-                        .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(camera.recording ? Color.red : .black.opacity(0.55), in: Capsule())
-                        .opacity(camera.readout.isEmpty ? 0 : 1)
-                        .allowsHitTesting(false)
-                    if camera.histogram == 0 { Spacer(minLength: 0) }
-                }
-                Spacer()
-                // A movie can't change camera halfway, but pinching still zooms.
-                if !camera.recording { lenses }
+            turned(display)
+            if let rolling, !showTray { scale(rolling).allowsHitTesting(false).transition(.opacity) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Everything written on the picture.
+    private var display: some View {
+        ZStack {
+            if let problem = camera.problem {
+                Text(problem).multilineTextAlignment(.center).foregroundStyle(.white).padding(24).allowsHitTesting(false)
             }
-            .padding(16)
-
+            if focusing { focusScale }
+            if reviewing, let shot = camera.lastShot {
+                Color.black.overlay { Image(uiImage: shot).resizable().scaledToFit() }.onTapGesture { reviewing = false }
+            }
+            VStack(spacing: 6) {
+                if camera.recording {
+                    pill("●  \(camera.recorded / 60):\(String(format: "%02d", camera.recorded % 60))", .red)
+                } else if let note = camera.meterNote {
+                    pill(note, .black.opacity(0.55))
+                }
+                noticeView
+                Spacer(minLength: 0)
+                if showTray { tray } else if !reviewing { chips }
+            }
+            .padding(6)
             if let countdown {
                 Text("\(countdown)").font(.system(size: 120, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white).shadow(radius: 12).allowsHitTesting(false)
             }
-            if let problem = camera.problem {
-                Text(problem).multilineTextAlignment(.center).foregroundStyle(.white).padding(24)
-            }
         }
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(skin.deep, lineWidth: 3))
     }
 
-    /// Lens buttons, plus the switch between the back camera and selfies.
-    private var lenses: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                if camera.front {
-                    if camera.zoom > 1.05 {
-                        Button { camera.setZoom(1) } label: { Text(camera.zoomLabel).frame(minWidth: 44, minHeight: 44).padding(.horizontal, 4) }
-                            .foregroundStyle(.white).accessibilityLabel("Reset zoom")
-                    }
-                } else {
-                    ForEach(Lens.allCases.filter { $0 != .ultra || camera.hasUltra }) { lens in
-                        let on = camera.lens == lens
-                        Button {
-                            Haptics.key()
-                            camera.choose(lens)
-                        } label: {
-                            Text(on ? camera.zoomLabel : lens.rawValue).font(.system(size: 13, weight: .bold, design: .rounded))
-                                .frame(width: 44, height: 44)
-                                .background(on ? Color.white : .clear, in: Circle())
-                                .foregroundStyle(on ? Color.black : .white)
-                        }
-                        .accessibilityLabel("\(lens.rawValue) times lens")
-                    }
-                }
-            }
-            .padding(2)
-            .background(.black.opacity(camera.front && camera.zoom <= 1.05 ? 0 : 0.5), in: Capsule())
+    private func pill(_ text: String, _ back: Color) -> some View {
+        Text(text).font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+            .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6)
+            .background(back, in: Capsule()).allowsHitTesting(false)
+    }
 
-            Button {
-                Haptics.key()
-                camera.flip()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                    Text(camera.front ? "Back" : "Selfie")
-                }
-                .padding(.horizontal, 14).frame(height: 48)
-                .background(camera.front ? skin.pop : .black.opacity(0.5), in: Capsule())
-                .foregroundStyle(camera.front ? skin.onPop : .white)
+    /// The settings along the bottom of the picture. The outlined one answers to the right wheel.
+    private var shownDials: [Dial] {
+        var list = camera.manual ? Dial.byHand : [.exposure]
+        if camera.video && camera.vhs { list.insert(.wear, at: 0) }
+        if !list.contains(camera.dial) { list.insert(camera.dial, at: 0) }
+        return list
+    }
+
+    private var chips: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // A full row of manual settings leaves no room beside it.
+            if camera.histogram > 0, shownDials.count > 3 { histogram }
+            HStack(alignment: .bottom, spacing: 4) {
+                if camera.histogram > 0, shownDials.count <= 3, hold != .left { histogram }
+                if hold != .left { Spacer(minLength: 0) }
+                ForEach(shownDials) { chip($0) }
+                if hold == .left { Spacer(minLength: 0) }
+                if camera.histogram > 0, shownDials.count <= 3, hold == .left { histogram }
             }
-            .accessibilityLabel(camera.front ? "Switch to back camera" : "Switch to selfie camera")
+        }
+    }
+
+    private var histogram: some View {
+        HistogramView(scope: camera.scope)
+            .onTapGesture { camera.histogram = camera.histogram == 1 ? 2 : 0 }
+            .padding(.vertical, 5)
+    }
+
+    private func chip(_ dial: Dial) -> some View {
+        let on = camera.dial == dial
+        let auto = Dial.byHand.contains(dial) && camera.position[dial] == 0
+        return Button {
+            Haptics.key()
+            camera.dial = dial
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: dial.icon).font(.system(size: 11, weight: .bold))
+                Text(auto ? camera.live[dial] ?? camera.label(dial) : camera.label(dial))
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced)).minimumScaleFactor(0.6)
+            }
+            .lineLimit(1).padding(.horizontal, 4)
+            .frame(height: 33).frame(maxWidth: 76)
+            .foregroundStyle(on ? skin.pop : .white.opacity(auto ? 0.75 : 1))
+            .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
+            .overlay { if on { RoundedRectangle(cornerRadius: 5).strokeBorder(skin.pop, lineWidth: 2) } }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(dial.rawValue) setting")
+        .accessibilityValue(camera.label(dial))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    // MARK: Scales
+
+    private enum Rolling { case top, right }
+
+    private func show(_ wheel: Rolling) {
+        if rolling != wheel { withAnimation(.easeOut(duration: 0.1)) { rolling = wheel } }
+        rollingEnds?.cancel()
+        rollingEnds = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { rolling = nil } }
+        }
+    }
+
+    private var topDial: Dial? { Dial(rawValue: leftWheel) }
+
+    /// Ticks beside the wheel that is rolling, with its name and value turned to stay readable.
+    private func scale(_ wheel: Rolling) -> some View {
+        let dial = wheel == .right ? camera.dial : topDial
+        let place = dial.map { camera.position[$0] ?? 0 } ?? camera.looks.firstIndex { $0.id == camera.lookID } ?? 0
+        let side = hold.sideways
+        // Text starts from the ticks: against the right edge, or hanging from the top one.
+        let lean: HorizontalAlignment = wheel == .right ? (side ? .center : .trailing) : !side ? .center : hold == .left ? .leading : .trailing
+        let words = VStack(alignment: lean, spacing: 0) {
+            Text((dial?.rawValue ?? "Look").uppercased()).font(.system(size: 14, weight: .medium, design: .monospaced))
+            Text(dial.map { camera.label($0) } ?? Look.find(camera.lookID).name).font(.system(size: 25, weight: .heavy, design: .rounded))
+        }
+        .lineLimit(1).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 3)
+        .frame(width: 180, alignment: Alignment(horizontal: lean, vertical: .center))
+        .rotationEffect(hold.angle)
+        let p = Self.picture
+        return ZStack {
+            WheelScale(axis: wheel == .right ? .vertical : .horizontal, count: dial.map { camera.labels($0).count } ?? camera.looks.count,
+                       position: place, home: dial?.home ?? 0, color: skin.pop)
+                .position(wheel == .right ? CGPoint(x: p.width - 18, y: p.height / 2) : CGPoint(x: p.width / 2, y: 18))
+            words.position(wheel == .right ? CGPoint(x: p.width - (side ? 62 : 128), y: p.height / 2)
+                                           : CGPoint(x: p.width / 2, y: side ? 128 : 60))
         }
     }
 
@@ -247,15 +383,18 @@ struct ContentView: View {
         DragGesture(minimumDistance: 18)
             .onChanged { touch in
                 guard camera.canFocus, pinchStart == nil else { return }
+                // Near and far follow the way the phone is held.
+                let up = hold == .upright ? touch.translation.height : hold == .left ? -touch.translation.width : touch.translation.width
+                let across = hold.sideways ? touch.translation.height : touch.translation.width
                 if !focusing {
                     // A sideways swipe isn't meant for focus.
-                    guard abs(touch.translation.height) > abs(touch.translation.width) else { return }
+                    guard abs(up) > abs(across) else { return }
                     focusing = true
-                    focusCarry = touch.translation.height
+                    focusCarry = up
                     if !camera.manual { camera.setManual(true) }
                     camera.dial = .focus
                 }
-                let steps = Int((focusCarry - touch.translation.height) / 8)
+                let steps = Int((focusCarry - up) / 8)
                 guard steps != 0 else { return }
                 focusCarry -= CGFloat(steps) * 8
                 if camera.turn(.focus, steps) { Haptics.tick() }
@@ -278,48 +417,6 @@ struct ContentView: View {
     }
 
     // MARK: Controls
-
-    private var panel: some View {
-        VStack(spacing: 10) {
-            looks
-            dials
-            deck
-        }
-    }
-
-    /// Width of the control columns either side of the picture when the phone is sideways.
-    private static let column: CGFloat = 136
-
-    /// Sideways, left hand: settings and the look.
-    private var leftColumn: some View {
-        VStack(spacing: 10) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(42), spacing: 5), count: 3), spacing: 8) { keys }.disabled(camera.recording)
-            Spacer(minLength: 0)
-            looks
-            HStack {
-                leftWheelView
-                Spacer(minLength: 0)
-                switches
-            }
-        }
-        .frame(width: Self.column)
-    }
-
-    /// Sideways, right hand: the shutter at thumb height, with the value wheel below it.
-    private var rightColumn: some View {
-        VStack(spacing: 10) {
-            dials
-            Spacer(minLength: 0)
-            shutter
-            Spacer(minLength: 0)
-            HStack {
-                galleryButton
-                Spacer(minLength: 0)
-                rightWheelView
-            }
-        }
-        .frame(width: Self.column)
-    }
 
     private var looks: some View {
         ScrollViewReader { scroller in
@@ -376,39 +473,25 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
-    private var deck: some View {
-        HStack(spacing: 0) {
-            leftWheelView
-            Spacer(minLength: 4)
-            galleryButton
-            Spacer(minLength: 4)
-            shutter
-            Spacer(minLength: 4)
-            switches
-            Spacer(minLength: 4)
-            rightWheelView
-        }
-        .frame(height: 112)
-    }
-
     private var shutter: some View {
-        Button { shoot() } label: { Color.clear.frame(width: 94, height: 94) }
-            .buttonStyle(ShutterStyle(skin: skin, video: camera.video, recording: camera.recording))
+        Button { shoot() } label: { Color.clear.frame(width: 156, height: 156) }
+            .buttonStyle(ShutterStyle(skin: skin, ground: ground, video: camera.video, recording: camera.recording))
             .accessibilityLabel(camera.recording ? "Stop recording" : camera.video ? "Record video" : "Take photo")
     }
 
-    private var rightWheelView: some View {
-        Wheel(skin: skin, name: camera.dial.rawValue, value: camera.label(camera.dial),
-              step: { camera.turn(camera.dial, $0) }, reset: { camera.reset(camera.dial) })
+    private var rightWheel: some View {
+        Wheel(color: skin.pop, ground: ground, size: CGSize(width: 73, height: 156), name: camera.dial.rawValue, value: camera.label(camera.dial),
+              step: { camera.turn(camera.dial, $0) }, reset: { camera.reset(camera.dial) }, moved: { show(.right) })
     }
 
-    @ViewBuilder private var leftWheelView: some View {
-        if let dial = Dial(rawValue: leftWheel) {
-            Wheel(skin: skin, name: dial.rawValue, value: camera.label(dial),
-                  step: { camera.turn(dial, $0) }, reset: { camera.reset(dial) })
+    @ViewBuilder private var topWheel: some View {
+        let size = CGSize(width: 156, height: 118)
+        if let dial = topDial {
+            Wheel(axis: .horizontal, color: skin.lit, ground: ground, size: size, name: dial.rawValue, value: camera.label(dial),
+                  step: { camera.turn(dial, $0) }, reset: { camera.reset(dial) }, moved: { show(.top) })
         } else {
-            Wheel(skin: skin, name: "Look", value: Look.find(camera.lookID).name,
-                  step: { camera.stepLook($0) }, reset: { camera.lookID = "plain" })
+            Wheel(axis: .horizontal, color: skin.lit, ground: ground, size: size, name: "Look", value: Look.find(camera.lookID).name,
+                  step: { camera.stepLook($0) }, reset: { camera.lookID = "plain" }, moved: { show(.top) })
         }
     }
 
@@ -418,64 +501,30 @@ struct ContentView: View {
             showGallery = true
         } label: {
             ZStack {
-                Color(hex: 0x120A10)
-                if let shot = camera.lastShot {
-                    Image(uiImage: shot).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo.on.rectangle").foregroundStyle(.white)
+                Well(shape: Circle(), ground: ground)
+                ZStack {
+                    skin.dark
+                    if let shot = camera.lastShot {
+                        Image(uiImage: shot).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo.on.rectangle").foregroundStyle(.white)
+                    }
                 }
+                .frame(width: 63, height: 63).clipShape(Circle())
+                .rotationEffect(hold.angle)
             }
-            .frame(width: 52, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 11))
-            .padding(3)
-            .background(skin.key, in: RoundedRectangle(cornerRadius: 14))
+            .frame(width: 73, height: 73).contentShape(Circle())
         }
         .accessibilityLabel("Gallery")
         .disabled(camera.recording)
     }
 
-    /// Photo or video above, Auto or Manual below.
-    private var switches: some View {
-        VStack(spacing: 10) {
-            slide(camera.video, "Video mode") { camera.setVideo(!camera.video) } left: {
-                Image(systemName: "camera.fill").font(.system(size: 13))
-            } right: {
-                Image(systemName: "video.fill").font(.system(size: 13))
-            }
-            .disabled(camera.recording)
-            slide(camera.manual, "Manual controls") { camera.setManual(!camera.manual) } left: { Text("A") } right: { Text("M") }
-        }
-    }
-
-    private func slide<L: View, R: View>(_ on: Bool, _ name: String, action: @escaping () -> Void,
-                                         @ViewBuilder left: () -> L, @ViewBuilder right: () -> R) -> some View {
-        let a = left(), b = right()
-        return Button {
-            Haptics.key()
-            withAnimation(.snappy(duration: 0.15)) { action() }
-        } label: {
-            ZStack {
-                Capsule().fill(on ? skin.pop : skin.deep)
-                HStack(spacing: 0) {
-                    a.frame(maxWidth: .infinity).opacity(on ? 0.55 : 0)
-                    b.frame(maxWidth: .infinity).opacity(on ? 0 : 0.55)
-                }
-                .foregroundStyle(on ? skin.onPop : .white)
-                Moulded(shape: Circle(), face: skin.key, side: skin.keyLow, depth: 2)
-                    .overlay { ZStack { if on { b } else { a } }.fontWeight(.heavy) }
-                    .frame(width: 34, height: 34)
-                    .offset(x: on ? 10 : -10)
-            }
-            .frame(width: 58, height: 44)
-        }
-        .accessibilityLabel(name)
-        .accessibilityValue(on ? "On" : "Off")
-    }
+    private func closeTray() { withAnimation(.snappy(duration: 0.2)) { showTray = false } }
 
     @ViewBuilder private var noticeView: some View {
         if let notice = camera.notice {
             Text(notice).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 10)
-                .background(Color(hex: 0x201018), in: Capsule()).padding(.top, 62)
+                .background(Color(hex: 0x201018), in: Capsule())
                 .task(id: notice) {
                     try? await Task.sleep(for: .seconds(2.6))
                     if !Task.isCancelled { camera.notice = nil }
@@ -486,7 +535,8 @@ struct ContentView: View {
     // MARK: Taking the photo
 
     private func shoot() {
-        guard !showGallery, !showSettings else { return }
+        guard !showGallery, !showSettings, !showPicker else { return }
+        if showTray { closeTray() }
         if camera.recording { return fire() }
         if countdownTask != nil {
             countdownTask?.cancel()
@@ -528,6 +578,7 @@ struct ContentView: View {
         Requested.delay = nil
         showGallery = false
         showSettings = false
+        showPicker = false
         guard !camera.recording else { return }
         let switching = camera.video
         camera.setVideo(false)
@@ -612,9 +663,10 @@ struct HistogramView: View {
                 context.fill(path, with: .color(color.opacity(0.75)))
             }
         }
-        .frame(width: 96, height: 44)
-        .padding(5)
-        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .frame(width: 70, height: 25)
+        .overlay(alignment: .bottom) { Rectangle().fill(.white).frame(height: 1) }
+        .padding(.horizontal, 3).padding(.vertical, 4)
+        .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 5))
         .contentShape(Rectangle())
         .accessibilityLabel("Histogram")
     }
@@ -659,23 +711,27 @@ struct KeyStyle: ButtonStyle {
 
 struct ShutterStyle: ButtonStyle {
     let skin: Skin
+    let ground: Color
     var video = false
     var recording = false
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed
         return configuration.label
-            .background(Circle().fill(skin.deep))
+            .background(Well(shape: Circle(), ground: ground))
             .overlay {
-                Moulded(shape: Circle(), face: skin.key, side: skin.keyLow, depth: 7, pressed: down)
+                Moulded(shape: Circle(), face: skin.key, side: skin.keyLow.shaded(-0.15), depth: 6, pressed: down)
                     .overlay {
-                        if video {
-                            RoundedRectangle(cornerRadius: recording ? 7 : 17).fill(.red)
-                                .frame(width: recording ? 28 : 34, height: recording ? 28 : 34)
-                                .offset(y: down ? 6 : 0)
+                        ZStack {
+                            Circle().strokeBorder(skin.keyLow, lineWidth: 2).frame(width: 104, height: 104)
+                            if video {
+                                RoundedRectangle(cornerRadius: recording ? 9 : 27).fill(.red)
+                                    .frame(width: recording ? 44 : 54, height: recording ? 44 : 54)
+                            }
                         }
+                        .offset(y: down ? 5 : 0)
                     }
-                    .frame(width: 74, height: 74).offset(y: -3)
+                    .frame(width: 146, height: 146).offset(y: -3)
                     .animation(.snappy(duration: 0.2), value: recording)
             }
             .contentShape(Circle())
