@@ -33,7 +33,7 @@ struct ContentView: View {
             // AnyLayout keeps the same viewfinder alive while the phone turns.
             let layout = wide ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
             layout {
-                if wide { leftColumn } else { topBar }
+                if wide { leftColumn } else { topBar.disabled(camera.recording) }
                 viewfinder(wide: wide)
                 if wide { rightColumn } else { panel }
             }
@@ -62,14 +62,16 @@ struct ContentView: View {
             lightScreen(selfieLight && now == .active)
         }
         .onChange(of: selfieLight) { _, on in lightScreen(on) }
-        .onChange(of: camera.lastShot) { _, shot in if review, shot != nil { showReview() } }
+        .onChange(of: camera.lastShot) { _, shot in if review, !camera.video, shot != nil { showReview() } }
         .onReceive(NotificationCenter.default.publisher(for: Requested.changed)) { _ in takeRequested() }
     }
 
     // MARK: Keys
 
     @ViewBuilder private var keys: some View {
-        if camera.hasRAW { key(camera.raw, "Save RAW") { camera.raw.toggle() } label: { Text("RAW") } }
+        if camera.video {
+            key(camera.vhs, "VHS filter") { camera.vhs.toggle() } label: { Text("VHS") }
+        } else if camera.hasRAW { key(camera.raw, "Save RAW") { camera.raw.toggle() } label: { Text("RAW") } }
         key(camera.flash != .off, "Flash, \(camera.flash.rawValue)") { camera.nextFlash() } label: {
             switch camera.flash {
             case .off: Image(systemName: "bolt.slash.fill")
@@ -151,16 +153,17 @@ struct ContentView: View {
                             .onTapGesture { camera.histogram = camera.histogram == 1 ? 2 : 0 }
                     }
                     Spacer(minLength: 0)
-                    Text(camera.readout)
+                    Text(camera.recording ? "●  \(camera.recorded / 60):\(String(format: "%02d", camera.recorded % 60))" : camera.readout)
                         .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(.black.opacity(0.55), in: Capsule())
+                        .background(camera.recording ? Color.red : .black.opacity(0.55), in: Capsule())
                         .opacity(camera.readout.isEmpty ? 0 : 1)
                         .allowsHitTesting(false)
                     if camera.histogram == 0 { Spacer(minLength: 0) }
                 }
                 Spacer()
-                lenses
+                // A movie can't change camera halfway, but pinching still zooms.
+                if !camera.recording { lenses }
             }
             .padding(16)
 
@@ -290,13 +293,13 @@ struct ContentView: View {
     /// Sideways, left hand: settings and the look.
     private var leftColumn: some View {
         VStack(spacing: 10) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(42), spacing: 5), count: 3), spacing: 8) { keys }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(42), spacing: 5), count: 3), spacing: 8) { keys }.disabled(camera.recording)
             Spacer(minLength: 0)
             looks
             HStack {
                 leftWheelView
                 Spacer(minLength: 0)
-                modeSwitch
+                switches
             }
         }
         .frame(width: Self.column)
@@ -380,7 +383,7 @@ struct ContentView: View {
             Spacer(minLength: 4)
             shutter
             Spacer(minLength: 4)
-            modeSwitch
+            switches
             Spacer(minLength: 4)
             rightWheelView
         }
@@ -389,8 +392,8 @@ struct ContentView: View {
 
     private var shutter: some View {
         Button { shoot() } label: { Color.clear.frame(width: 94, height: 94) }
-            .buttonStyle(ShutterStyle(skin: skin))
-            .accessibilityLabel("Take photo")
+            .buttonStyle(ShutterStyle(skin: skin, video: camera.video, recording: camera.recording))
+            .accessibilityLabel(camera.recording ? "Stop recording" : camera.video ? "Record video" : "Take photo")
     }
 
     private var rightWheelView: some View {
@@ -427,30 +430,45 @@ struct ContentView: View {
             .background(skin.key, in: RoundedRectangle(cornerRadius: 14))
         }
         .accessibilityLabel("Gallery")
+        .disabled(camera.recording)
     }
 
-    /// Auto on the left, Manual on the right.
-    private var modeSwitch: some View {
-        Button {
+    /// Photo or video above, Auto or Manual below.
+    private var switches: some View {
+        VStack(spacing: 10) {
+            slide(camera.video, "Video mode") { camera.setVideo(!camera.video) } left: {
+                Image(systemName: "camera.fill").font(.system(size: 13))
+            } right: {
+                Image(systemName: "video.fill").font(.system(size: 13))
+            }
+            .disabled(camera.recording)
+            slide(camera.manual, "Manual controls") { camera.setManual(!camera.manual) } left: { Text("A") } right: { Text("M") }
+        }
+    }
+
+    private func slide<L: View, R: View>(_ on: Bool, _ name: String, action: @escaping () -> Void,
+                                         @ViewBuilder left: () -> L, @ViewBuilder right: () -> R) -> some View {
+        let a = left(), b = right()
+        return Button {
             Haptics.key()
-            withAnimation(.snappy(duration: 0.15)) { camera.setManual(!camera.manual) }
+            withAnimation(.snappy(duration: 0.15)) { action() }
         } label: {
             ZStack {
-                Capsule().fill(camera.manual ? skin.pop : skin.deep)
+                Capsule().fill(on ? skin.pop : skin.deep)
                 HStack(spacing: 0) {
-                    Text("A").frame(maxWidth: .infinity).opacity(camera.manual ? 0.55 : 0)
-                    Text("M").frame(maxWidth: .infinity).opacity(camera.manual ? 0 : 0.55)
+                    a.frame(maxWidth: .infinity).opacity(on ? 0.55 : 0)
+                    b.frame(maxWidth: .infinity).opacity(on ? 0 : 0.55)
                 }
-                .foregroundStyle(camera.manual ? skin.onPop : .white)
+                .foregroundStyle(on ? skin.onPop : .white)
                 Moulded(shape: Circle(), face: skin.key, side: skin.keyLow, depth: 2)
-                    .overlay { Text(camera.manual ? "M" : "A").fontWeight(.heavy) }
+                    .overlay { ZStack { if on { b } else { a } }.fontWeight(.heavy) }
                     .frame(width: 34, height: 34)
-                    .offset(x: camera.manual ? 10 : -10)
+                    .offset(x: on ? 10 : -10)
             }
             .frame(width: 58, height: 44)
         }
-        .accessibilityLabel("Manual controls")
-        .accessibilityValue(camera.manual ? "On" : "Off")
+        .accessibilityLabel(name)
+        .accessibilityValue(on ? "On" : "Off")
     }
 
     @ViewBuilder private var noticeView: some View {
@@ -468,6 +486,7 @@ struct ContentView: View {
 
     private func shoot() {
         guard !showGallery, !showSettings else { return }
+        if camera.recording { return fire() }
         if countdownTask != nil {
             countdownTask?.cancel()
             countdownTask = nil
@@ -496,6 +515,7 @@ struct ContentView: View {
         guard camera.problem == nil else { return }
         reviewing = false
         Haptics.shutterFire()
+        if camera.video { return camera.toggleRecording() }
         camera.shoot()
         blink = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { blink = false }
@@ -507,7 +527,11 @@ struct ContentView: View {
         Requested.delay = nil
         showGallery = false
         showSettings = false
+        guard !camera.recording else { return }
+        let switching = camera.video
+        camera.setVideo(false)
         Task { @MainActor in
+            if switching { try? await Task.sleep(for: .seconds(1)) }
             for _ in 0..<50 where camera.readout.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             guard countdownTask == nil else { return }
             if delay > 0 { startCountdown(delay) } else { fire() }
@@ -634,6 +658,8 @@ struct KeyStyle: ButtonStyle {
 
 struct ShutterStyle: ButtonStyle {
     let skin: Skin
+    var video = false
+    var recording = false
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed
@@ -641,7 +667,15 @@ struct ShutterStyle: ButtonStyle {
             .background(Circle().fill(skin.deep))
             .overlay {
                 Moulded(shape: Circle(), face: skin.key, side: skin.keyLow, depth: 7, pressed: down)
+                    .overlay {
+                        if video {
+                            RoundedRectangle(cornerRadius: recording ? 7 : 17).fill(.red)
+                                .frame(width: recording ? 28 : 34, height: recording ? 28 : 34)
+                                .offset(y: down ? 6 : 0)
+                        }
+                    }
                     .frame(width: 74, height: 74).offset(y: -3)
+                    .animation(.snappy(duration: 0.2), value: recording)
             }
             .contentShape(Circle())
             .onChange(of: down) { _, now in if now { Haptics.shutterDown() } }

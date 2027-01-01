@@ -77,6 +77,18 @@ final class ScreenTests: XCTestCase {
         sleep(1)
         snap("5 selfie light")
         element("Flash, torch").tap()
+        element("Video mode").tap()
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if board.buttons["Allow"].waitForExistence(timeout: 3) { board.buttons["Allow"].tap() }
+        XCTAssertTrue(element("Record video").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("VHS filter").isHittable)
+        snap("A video")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        XCTAssertTrue(element("Video mode").isHittable && element("Record video").isHittable)
+        snap("B video landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
         element("Settings").tap()
         sleep(1)
         snap("6 settings")

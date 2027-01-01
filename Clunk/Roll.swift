@@ -10,6 +10,9 @@ struct Shot: Codable, Identifiable, Equatable {
     var natural: Bool
     let hasDNG: Bool
     var favorite = false
+    /// True for videos. Missing on shots saved before video mode existed.
+    var movie: Bool?
+    var isMovie: Bool { movie == true }
 }
 
 /// Recent shots, kept inside the app so their look can be changed later. Finished pictures also go to Photos.
@@ -22,6 +25,8 @@ final class Roll: ObservableObject {
     static let limit = 150
     /// Shots developed from RAW are far bigger, so fewer are kept.
     static let rawLimit = 40
+    /// Videos are bigger still. Photos keeps every one.
+    static let movieLimit = 20
     private let folder: URL
 
     init() {
@@ -54,7 +59,7 @@ final class Roll: ObservableObject {
         let shot = Shot(id: id, date: date, taken: edit, edit: edit, natural: natural && keptDNG, hasDNG: keptDNG)
         DispatchQueue.main.async {
             self.shots.insert(shot, at: 0)
-            let ordinary = self.shots.filter { !$0.favorite }
+            let ordinary = self.shots.filter { !$0.favorite && !$0.isMovie }
             let extra = Array(ordinary.dropFirst(Self.limit)) + ordinary.prefix(Self.limit).filter(\.hasDNG).dropFirst(Self.rawLimit)
             extra.forEach { self.erase($0) }
             if counts {
@@ -63,6 +68,23 @@ final class Roll: ObservableObject {
             }
             self.save()
         }
+    }
+
+    func movie(_ shot: Shot) -> URL { file(shot.id, "mov") }
+
+    /// Moves a finished video onto the roll and returns where it went.
+    func add(movie url: URL, thumb: UIImage?) -> URL {
+        var shot = Shot(id: UUID().uuidString, date: Date(), taken: Edit(), edit: Edit(), natural: false, hasDNG: false)
+        shot.movie = true
+        let home = file(shot.id, "mov")
+        guard (try? FileManager.default.moveItem(at: url, to: home)) != nil else { return url }
+        try? thumb?.jpegData(compressionQuality: 0.8)?.write(to: file(shot.id, "thumb"))
+        shots.insert(shot, at: 0)
+        shots.filter { $0.isMovie && !$0.favorite }.dropFirst(Self.movieLimit).forEach { erase($0) }
+        days[Self.key(shot.date), default: 0] += 1
+        UserDefaults.standard.set(days, forKey: "days")
+        save()
+        return home
     }
 
     func update(_ shot: Shot, thumb: UIImage? = nil) {
@@ -79,7 +101,7 @@ final class Roll: ObservableObject {
 
     private func erase(_ shot: Shot) {
         shots.removeAll { $0.id == shot.id }
-        for kind in ["photo", "dng", "thumb"] { try? FileManager.default.removeItem(at: file(shot.id, kind)) }
+        for kind in ["photo", "dng", "thumb", "mov"] { try? FileManager.default.removeItem(at: file(shot.id, kind)) }
     }
 
     private func save() {

@@ -5,13 +5,14 @@ import SwiftUI
 
 enum Dial: String, CaseIterable, Identifiable {
     case exposure = "Exposure", shutter = "Shutter", iso = "ISO", white = "Kelvin", focus = "Focus"
-    case strength = "Strength", warmth = "Warmth", tint = "Tint", grain = "Grain", range = "HDR"
+    case strength = "Strength", warmth = "Warmth", tint = "Tint", grain = "Grain", range = "HDR", wear = "Tape wear"
     var id: String { rawValue }
     var home: Int {
         switch self {
         case .exposure: return 9
         case .warmth, .tint: return 10
         case .strength: return 20
+        case .wear: return 5
         case .grain: return 2
         case .shutter, .iso, .white, .focus, .range: return 0
         }
@@ -99,6 +100,21 @@ final class Camera: NSObject, ObservableObject {
         didSet { UserDefaults.standard.set(remember, forKey: "remember"); rememberDials() }
     }
 
+    @Published private(set) var video = false
+    @Published private(set) var recording = false
+    /// Seconds recorded so far.
+    @Published private(set) var recorded = 0
+    @Published var vhs: Bool = UserDefaults.standard.object(forKey: "vhs") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(vhs, forKey: "vhs")
+            if !dials.contains(dial) { dial = .exposure }
+            shareTape()
+        }
+    }
+    @Published var tapeDate: Bool = UserDefaults.standard.object(forKey: "tapeDate") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(tapeDate, forKey: "tapeDate"); shareTape() }
+    }
+
     static let ratios: [(String, CGFloat)] = [("3:4", 3.0 / 4), ("2:3", 2.0 / 3), ("1:1", 1), ("9:16", 9.0 / 16)]
     var ratioValue: CGFloat { Self.ratios.first { $0.0 == ratio }?.1 ?? 0.75 }
 
@@ -126,6 +142,15 @@ final class Camera: NSObject, ObservableObject {
     private var wantedWhite: Float?
     private var frontInUse = false
     private var screen: UIInterfaceOrientation = .portrait
+    private var filming = false
+    private let audioOutput = AVCaptureAudioDataOutput()
+
+    // MARK: Used only on `frameQueue`
+
+    private var recorder: Recorder?
+    private var recordingWanted = false
+    private var recordSound = false
+    private var flipRecording = false
 
     // MARK: Picture recipe, shared between queues
 
@@ -137,6 +162,7 @@ final class Camera: NSObject, ObservableObject {
     private var sharedPunch: CGFloat = 1
     private var sharedZoom: CGFloat = 1
     private var sharedAids = Aids()
+    private var sharedTape: Tape?
     private var frameCount = 0
     private var punchReset: DispatchWorkItem?
 
@@ -208,6 +234,7 @@ final class Camera: NSObject, ObservableObject {
     }
 
     func stop() {
+        stopRecording()
         queue.async {
             self.meter?.cancel()
             self.meter = nil
@@ -224,7 +251,11 @@ final class Camera: NSObject, ObservableObject {
             DispatchQueue.main.async { self.problem = "This camera isn’t available." }
             return
         }
+        let sound = filming && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        if sound { takeAudioSession() }
         session.beginConfiguration()
+        // The app runs the audio session itself, so clicks and haptics keep working beside the microphone.
+        session.automaticallyConfiguresApplicationAudioSession = false
         session.sessionPreset = .photo
         for old in session.inputs { session.removeInput(old) }
         guard session.canAddInput(input) else {
@@ -233,6 +264,16 @@ final class Camera: NSObject, ObservableObject {
             return
         }
         session.addInput(input)
+        if filming, session.canSetSessionPreset(.hd1920x1080) { session.sessionPreset = .hd1920x1080 }
+        if sound, let mic = AVCaptureDevice.default(for: .audio), let heard = try? AVCaptureDeviceInput(device: mic), session.canAddInput(heard) {
+            session.addInput(heard)
+            audioOutput.setSampleBufferDelegate(self, queue: frameQueue)
+            if !session.outputs.contains(audioOutput), session.canAddOutput(audioOutput) { session.addOutput(audioOutput) }
+        } else if session.outputs.contains(audioOutput) {
+            session.removeOutput(audioOutput)
+        }
+        let heard = session.outputs.contains(audioOutput)
+        frameQueue.async { self.recordSound = heard }
         if !configured {
             videoOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             videoOutput.alwaysDiscardsLateVideoFrames = true
@@ -265,7 +306,9 @@ final class Camera: NSObject, ObservableObject {
         let shortest = format.minExposureDuration.seconds
         let longest = format.maxExposureDuration.seconds
         let custom = next.isExposureModeSupported(.custom)
-        let shutters = custom ? Self.allShutter.filter { $0.1 >= shortest * 0.99 && $0.1 <= longest * 1.01 } : []
+        // Anything slower than one frame would make video stutter.
+        let slowest = filming ? 1.0 / 30 : longest
+        let shutters = custom ? Self.allShutter.filter { $0.1 >= shortest * 0.99 && $0.1 <= slowest * 1.01 } : []
         let isos = custom ? Self.allISO.filter { Float($0) >= format.minISO && Float($0) <= format.maxISO } : []
         let focusable = next.isFocusModeSupported(.locked) && next.isLockingFocusWithCustomLensPositionSupported
         let rawAvailable = bayerFormat() != nil
@@ -293,6 +336,114 @@ final class Camera: NSObject, ObservableObject {
         photoOutput.availableRawPhotoPixelFormatTypes.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
     }
 
+    // MARK: Video
+
+    func setVideo(_ on: Bool) {
+        guard on != video, !recording else { return }
+        if flash != .off {
+            flash = .off
+            withDevice { if $0.hasTorch { $0.torchMode = .off } }
+        }
+        video = on
+        manual = false
+        dial = .exposure
+        shareTape()
+        let side = front, wide = ultra
+        let change = {
+            self.queue.async {
+                self.filming = on
+                if self.configured { self.configure(front: side, ultra: wide) }
+                DispatchQueue.main.async {
+                    Clicks.shared.microphone = on
+                    Clicks.shared.reclaim()
+                }
+            }
+        }
+        if on {
+            AVCaptureDevice.requestAccess(for: .audio) { allowed in
+                if !allowed {
+                    DispatchQueue.main.async { self.notice = "No sound. Allow the microphone in Settings, Clunk" }
+                }
+                change()
+            }
+        } else {
+            change()
+        }
+    }
+
+    private func takeAudioSession() {
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setCategory(.playAndRecord, mode: .videoRecording, options: [.mixWithOthers, .defaultToSpeaker])
+        try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        try? audio.setActive(true)
+    }
+
+    func toggleRecording() {
+        if recording { stopRecording() } else { startRecording() }
+    }
+
+    private func startRecording() {
+        guard video, problem == nil, !readout.isEmpty else { return }
+        recording = true
+        recorded = 0
+        Clicks.shared.muted = true
+        ScreenLock.hold(interface)
+        setPunch(1)
+        let turnBack = front && !mirror
+        frameQueue.async {
+            self.flipRecording = turnBack
+            self.recordingWanted = true
+        }
+    }
+
+    func stopRecording() {
+        guard recording else { return }
+        recording = false
+        Clicks.shared.muted = false
+        ScreenLock.release()
+        let task = UIApplication.shared.beginBackgroundTask()
+        frameQueue.async {
+            self.recordingWanted = false
+            let recorder = self.recorder
+            self.recorder = nil
+            guard let recorder else {
+                DispatchQueue.main.async {
+                    self.notice = "Nothing was recorded. Try again"
+                    UIApplication.shared.endBackgroundTask(task)
+                }
+                return
+            }
+            recorder.finish { good in self.keep(recorder, good: good, task: task) }
+        }
+    }
+
+    private func keep(_ recorder: Recorder, good: Bool, task: UIBackgroundTaskIdentifier) {
+        guard good else {
+            try? FileManager.default.removeItem(at: recorder.url)
+            DispatchQueue.main.async {
+                self.notice = "That video couldn’t be saved"
+                UIApplication.shared.endBackgroundTask(task)
+            }
+            return
+        }
+        let thumb = recorder.firstFrame.map { UIImage(cgImage: $0) }
+        DispatchQueue.main.async {
+            let kept = self.roll.add(movie: recorder.url, thumb: thumb)
+            self.lastShot = thumb
+            PhotoSaver.save(movie: kept) { problem in
+                self.notice = problem ?? "Video saved"
+                UIApplication.shared.endBackgroundTask(task)
+            }
+        }
+    }
+
+    private func shareTape() {
+        let tape = video && vhs ? Tape(wear: Float(position[.wear] ?? 5) / 10, date: tapeDate) : nil
+        lock.lock()
+        sharedTape = tape
+        lock.unlock()
+    }
+
     // MARK: Turning the phone
 
     /// How far camera frames must turn to stand upright on a screen held this way.
@@ -305,7 +456,7 @@ final class Camera: NSObject, ObservableObject {
     }
 
     func screenTurned(_ way: UIInterfaceOrientation) {
-        guard way != .unknown, way != interface else { return }
+        guard way != .unknown, way != interface, !recording else { return }
         interface = way
         queue.async {
             self.screen = way
@@ -360,7 +511,7 @@ final class Camera: NSObject, ObservableObject {
     /// Steps through the flash settings this camera has. The last one is a steady light:
     /// the torch on the back, or the screen itself for selfies.
     func nextFlash() {
-        let choices = Flash.allCases.filter { $0 == .off || ($0 == .torch ? hasTorch || front : hasFlash) }
+        let choices = Flash.allCases.filter { $0 == .off || ($0 == .torch ? hasTorch || front : hasFlash && !video) }
         flash = choices[((choices.firstIndex(of: flash) ?? 0) + 1) % choices.count]
         UserDefaults.standard.set(flash == .torch ? "off" : flash.rawValue, forKey: "flash")
         let on = flash == .torch
@@ -377,7 +528,7 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: The wheels
 
-    var dials: [Dial] { (manual ? Dial.byHand : []) + [.exposure] + Dial.finish }
+    var dials: [Dial] { (manual ? Dial.byHand : []) + [.exposure] + (video && vhs ? [.wear] : []) + Dial.finish }
 
     func setManual(_ on: Bool) {
         manual = on
@@ -412,6 +563,7 @@ final class Camera: NSObject, ObservableObject {
             let middle: [String] = (1...49).map { "\($0 * 2)" }
             return ["Auto", "Near"] + middle + ["Far"]
         case .white: return ["Auto"] + (canWhite ? Self.whiteStops.map { "\($0)" } : [])
+        case .wear: return (0...10).map { "\($0 * 10)%" }
         case .range: return ["Off", "Low", "Medium", "High"]
         case .warmth, .tint: return (-10...10).map { $0 > 0 ? "+\($0)" : "\($0)" }
         case .strength: return (0...20).map { "\($0 * 5)%" }
@@ -458,6 +610,8 @@ final class Camera: NSObject, ObservableObject {
         case .white:
             let value = i > 0 && i <= Self.whiteStops.count ? Float(Self.whiteStops[i - 1]) : nil
             queue.async { self.wantedWhite = value; self.applyWhite() }
+        case .wear:
+            shareTape()
         case .warmth, .tint, .strength, .grain, .range:
             rebuild()
         }
@@ -575,7 +729,8 @@ final class Camera: NSObject, ObservableObject {
     func aim(at point: CGPoint) {
         // Undo the crop to get back to the full camera frame.
         let wide = interface.isLandscape
-        let full: CGFloat = wide ? 4.0 / 3 : 3.0 / 4
+        let sensor: CGFloat = video ? 9.0 / 16 : 3.0 / 4
+        let full: CGFloat = wide ? 1 / sensor : sensor
         let shape = wide ? 1 / ratioValue : ratioValue
         var w: CGFloat = 1
         var h: CGFloat = 1
@@ -721,20 +876,29 @@ final class Camera: NSObject, ObservableObject {
 /// Adds finished pictures to Photos.
 enum PhotoSaver {
     /// Calls `done` on the main thread, with a message if the picture wasn't saved.
+    static func save(movie: URL, done: @escaping (String?) -> Void) {
+        add(done) { $0.addResource(with: .video, fileURL: movie, options: nil) }
+    }
+
     static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
+        add(done) { request in
+            request.addResource(with: .photo, data: picture, options: nil)
+            if let dng {
+                let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = "com.adobe.raw-image"
+                request.addResource(with: .alternatePhoto, data: dng, options: options)
+            }
+        }
+    }
+
+    private static func add(_ done: @escaping (String?) -> Void, _ fill: @escaping (PHAssetCreationRequest) -> Void) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 DispatchQueue.main.async { done("Not saved. Allow Photos in Settings, Clunk") }
                 return
             }
             PHPhotoLibrary.shared().performChanges {
-                let request = PHAssetCreationRequest.forAsset()
-                request.addResource(with: .photo, data: picture, options: nil)
-                if let dng {
-                    let options = PHAssetResourceCreationOptions()
-                    options.uniformTypeIdentifier = "com.adobe.raw-image"
-                    request.addResource(with: .alternatePhoto, data: dng, options: options)
-                }
+                fill(PHAssetCreationRequest.forAsset())
             } completionHandler: { saved, _ in
                 DispatchQueue.main.async { done(saved ? nil : "Photos couldn’t save that one") }
             }
@@ -742,18 +906,86 @@ enum PhotoSaver {
     }
 }
 
-extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate {
+/// Stops the screen turning while a video records, because a movie can't change shape halfway.
+enum ScreenLock {
+    private(set) static var allowed: UIInterfaceOrientationMask = .allButUpsideDown
+
+    static func hold(_ way: UIInterfaceOrientation) {
+        allowed = way == .landscapeLeft ? .landscapeLeft : way == .landscapeRight ? .landscapeRight : .portrait
+        refresh()
+    }
+
+    static func release() {
+        allowed = .allButUpsideDown
+        refresh()
+    }
+
+    private static func refresh() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
+    }
+}
+
+extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === audioOutput {
+            lock.lock()
+            let old = sharedTape != nil
+            lock.unlock()
+            recorder?.add(sound: sampleBuffer, old: old)
+            return
+        }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let (recipe, punch, aids) = current()
         guard let recipe else { return }
-        let image = Grader.preview(CIImage(cvPixelBuffer: buffer), recipe, punch: punch, aids: aids)
+        lock.lock()
+        let tape = sharedTape
+        lock.unlock()
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let base = Grader.shape(CIImage(cvPixelBuffer: buffer), recipe.edit, punch: recordingWanted ? 1 : punch)
+        var clean = Grader.grade(base, recipe)
+
+        // The selfie viewfinder stays a mirror even when the movie isn't one.
+        var movie = clean
+        if recordingWanted, flipRecording {
+            movie = clean.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -clean.extent.width, y: 0))
+        }
+        func play(_ image: CIImage) -> CIImage {
+            guard let tape else { return image }
+            let played = VHS.play(image, tape, time: time.seconds)
+            return tape.date ? VHS.dated(played, Date()) : played
+        }
+        clean = play(clean)
+        var shown = clean
+        if recordingWanted {
+            let kept = record(flipRecording ? play(movie) : clean, at: time)
+            if let kept, !flipRecording, kept.extent.size == clean.extent.size { shown = kept }
+        }
+        shown = Grader.draw(aids, on: shown, base: base)
+
         frameCount += 1
         if aids.histogram > 0, frameCount % 6 == 0 {
-            let lists = Grader.histogram(image.clean, mono: aids.histogram == 2)
+            let lists = Grader.histogram(clean, mono: aids.histogram == 2)
             DispatchQueue.main.async { self.scope.lists = lists }
         }
-        DispatchQueue.main.async { self.onFrame?(image.shown) }
+        DispatchQueue.main.async { self.onFrame?(shown) }
+    }
+
+    private func record(_ image: CIImage, at time: CMTime) -> CIImage? {
+        if recorder == nil {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+            recorder = Recorder(url: url, like: image.extent.size, sound: recordSound)
+        }
+        guard let recorder, !recorder.failed else {
+            recordingWanted = false
+            DispatchQueue.main.async { self.stopRecording() }
+            return nil
+        }
+        let kept = recorder.add(image, at: time)
+        let seconds = Int(recorder.seconds)
+        DispatchQueue.main.async { if self.recording, self.recorded != seconds { self.recorded = seconds } }
+        return kept
     }
 }
 

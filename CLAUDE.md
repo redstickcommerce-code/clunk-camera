@@ -103,6 +103,7 @@ With a free Apple Account, the app has to be reinstalled every 7 days. Never ask
 | `Clunk/Looks.swift` | The film looks, the `.cube` LUT reader and the LUT library |
 | `Clunk/Viewfinder.swift` | Metal preview, volume-button shutter, screen rotation reports |
 | `Clunk/ContentView.swift` | The main screen, upright and sideways |
+| `Clunk/Tape.swift`, `Clunk/Recorder.swift` | VHS filter and movie writing |
 | `Clunk/Wheel.swift` | The rolling wheels |
 | `Clunk/Motion.swift` | Level line and tilt lighting |
 | `Clunk/Skin.swift`, `Clunk/SettingsView.swift` | Body colours and settings |

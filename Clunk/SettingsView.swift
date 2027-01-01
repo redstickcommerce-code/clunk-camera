@@ -72,6 +72,14 @@ struct SettingsView: View {
                     Text("Natural processing develops the RAW with little smoothing or sharpening, so real grain stays. Photos take a little longer, and may look slightly different from the viewfinder.")
                 }
                 Section {
+                    Toggle("VHS filter", isOn: $camera.vhs)
+                    Toggle("Camcorder date", isOn: $camera.tapeDate).disabled(!camera.vhs)
+                } header: {
+                    Text("Video")
+                } footer: {
+                    Text("In video mode, choose Tape wear and roll the right wheel for a cleaner or rougher tape.")
+                }
+                Section {
                     ForEach(imported) { Text($0.name) }
                         .onDelete { places in places.map { imported[$0].id }.forEach(camera.removeLUT) }
                     Button("Load a .cube LUT") { picking = true }

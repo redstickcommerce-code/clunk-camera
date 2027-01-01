@@ -1,3 +1,4 @@
+import AVKit
 import PhotosUI
 import SwiftUI
 
@@ -19,7 +20,7 @@ struct GalleryView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
                     ForEach(shots) { shot in
                         Button { open = shot.id } label: { Thumb(shot: shot, roll: roll) }
-                            .accessibilityLabel("Photo from \(shot.date.formatted(date: .abbreviated, time: .shortened))")
+                            .accessibilityLabel("\(shot.isMovie ? "Video" : "Photo") from \(shot.date.formatted(date: .abbreviated, time: .shortened))")
                     }
                 }
                 if shots.isEmpty {
@@ -42,7 +43,13 @@ struct GalleryView: View {
             }
             .onChange(of: picked) { _, items in bringIn(items) }
             .sheet(isPresented: $showActivity) { ActivityView(roll: roll) }
-            .navigationDestination(item: $open) { id in LabView(roll: roll, looks: camera.looks, heic: camera.heic, ids: shots.map(\.id), id: id) }
+            .navigationDestination(item: $open) { id in
+                if let shot = roll.shots.first(where: { $0.id == id }), shot.isMovie {
+                    MovieView(roll: roll, shot: shot)
+                } else {
+                    LabView(roll: roll, looks: camera.looks, heic: camera.heic, ids: shots.filter { !$0.isMovie }.map(\.id), id: id)
+                }
+            }
         }
     }
 
@@ -65,6 +72,49 @@ struct GalleryView: View {
     }
 }
 
+/// Plays a video from the roll.
+struct MovieView: View {
+    @ObservedObject var roll: Roll
+    let shot: Shot
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+    @State private var confirmDelete = false
+
+    private var favorite: Bool { roll.shots.first { $0.id == shot.id }?.favorite == true }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .background(.black)
+            .navigationTitle("Video")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ShareLink(item: roll.movie(shot)) { Image(systemName: "square.and.arrow.up") }.accessibilityLabel("Share")
+                    Button {
+                        guard var now = roll.shots.first(where: { $0.id == shot.id }) else { return }
+                        now.favorite.toggle()
+                        roll.update(now)
+                    } label: { Image(systemName: favorite ? "heart.fill" : "heart") }.accessibilityLabel("Favourite")
+                    Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }.accessibilityLabel("Delete")
+                }
+            }
+            .confirmationDialog("Delete this video from the roll?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    player?.pause()
+                    roll.delete(shot)
+                    dismiss()
+                }
+            } message: {
+                Text("Any copy in Photos stays there.")
+            }
+            .onAppear {
+                if player == nil { player = AVPlayer(url: roll.movie(shot)) }
+                player?.play()
+            }
+            .onDisappear { player?.pause() }
+    }
+}
+
 private struct Thumb: View {
     let shot: Shot
     let roll: Roll
@@ -76,6 +126,9 @@ private struct Thumb: View {
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
             .clipped()
             .contentShape(Rectangle())
+            .overlay(alignment: .bottomLeading) {
+                if shot.isMovie { Image(systemName: "video.fill").foregroundStyle(.white).shadow(radius: 2).padding(6) }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if shot.favorite { Image(systemName: "heart.fill").foregroundStyle(.white).shadow(radius: 2).padding(6) }
             }

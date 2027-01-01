@@ -163,7 +163,13 @@ enum Grader {
     static func preview(_ source: CIImage, _ recipe: Recipe, punch: CGFloat, aids: Aids) -> (clean: CIImage, shown: CIImage) {
         let base = shape(source, recipe.edit, punch: punch)
         let clean = grade(base, recipe)
-        var shown = clean
+        return (clean, draw(aids, on: clean, base: base))
+    }
+
+    /// `base` is the ungraded picture, with the same shape as `image`.
+    static func draw(_ aids: Aids, on image: CIImage, base: CIImage) -> CIImage {
+        guard aids.zebra || aids.peaking else { return image }
+        var shown = image
         if aids.zebra {
             // Judged on the ungraded picture, so a faded look can't hide lost detail.
             let light = luma(base)
@@ -182,7 +188,7 @@ enum Grader {
                 shown = paint(CIImage(color: CIColor(red: 0.3, green: 1, blue: 0.4)), where: threshold(lines, 0.35), over: shown)
             }
         }
-        return (clean, shown.cropped(to: clean.extent))
+        return shown.cropped(to: image.extent)
     }
 
     private static func luma(_ image: CIImage) -> CIImage {

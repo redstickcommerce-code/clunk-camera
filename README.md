@@ -38,6 +38,9 @@ The A/M switch shows or hides the manual dials. Pinch to zoom up to 8×. Tap to 
 the grid. The volume buttons take a photo. **Selfie** switches to the front camera, where the sun symbol on
 the flash button lights your face with the screen. Changing cameras puts the manual dials back on Auto.
 
+The camera/video switch changes to video. Press the shutter to start and stop. **VHS** turns the tape filter on or off,
+and the Tape wear dial makes the tape cleaner or rougher. The screen stays put while recording.
+
 The thumbnail opens the roll. Its Lab changes any recent shot without touching the original, and brings in photos
 from the library.
 

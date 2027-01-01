@@ -51,11 +51,19 @@ final class Clicks {
     private var players: [Kind: [AVAudioPlayer]] = [:]
     private var appliedMode = -1
 
+    /// Keeps clicks off the soundtrack while a video records.
+    var muted = false
+    /// The camera runs the audio session in video mode.
+    var microphone = false
+
+    /// Call after something else has changed the audio session.
+    func reclaim() { appliedMode = -1 }
+
     private var mode: Int { UserDefaults.standard.object(forKey: Self.modeKey) as? Int ?? 1 }
 
     func prepare() {
-        guard mode > 0 else { return }
-        if appliedMode != mode {
+        guard mode > 0, !muted else { return }
+        if appliedMode != mode, !microphone {
             appliedMode = mode
             try? AVAudioSession.sharedInstance().setCategory(mode == 2 ? .playback : .ambient, options: [.mixWithOthers])
         }
@@ -70,7 +78,7 @@ final class Clicks {
     }
 
     func play(_ kind: Kind) {
-        guard mode > 0 else { return }
+        guard mode > 0, !muted else { return }
         prepare()
         guard let choices = players[kind], let player = choices.filter({ !$0.isPlaying }).randomElement() else { return }
         player.volume = Float.random(in: 0.7...1)

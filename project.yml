@@ -14,13 +14,14 @@ targets:
       path: Clunk/Info.plist
       properties:
         CFBundleDisplayName: Clunk
-        CFBundleShortVersionString: "2.1"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "2.2"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSCameraUsageDescription: Clunk uses the camera to take photos.
-        NSPhotoLibraryAddUsageDescription: Clunk saves your photos and RAW files to Photos.
+        NSMicrophoneUsageDescription: Clunk records sound with your videos.
+        NSPhotoLibraryAddUsageDescription: Clunk saves your photos, videos and RAW files to Photos.
     settings:
       base:
         # Keeps the original ID so new versions update the installed app in place.
