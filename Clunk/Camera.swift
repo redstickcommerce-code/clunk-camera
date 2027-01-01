@@ -911,7 +911,7 @@ enum PhotoSaver {
 
     /// Calls `done` on the main thread, with a message if something went wrong.
     static func save(movie: URL, done: @escaping (String?) -> Void) {
-        run([("video", nil, { { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil) } })], done)
+        run([("video", nil, { return { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil) } })], done)
     }
 
     static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
@@ -927,7 +927,7 @@ enum PhotoSaver {
         var attempts: [Attempt] = []
         if dng != nil {
             attempts.append(("photo and RAW", nil, {
-                {
+                return {
                     let request = PHAssetCreationRequest.forAsset()
                     request.addResource(with: .photo, fileURL: file, options: nil)
                     request.addResource(with: .alternatePhoto, fileURL: rawFile, options: nil)
@@ -935,7 +935,7 @@ enum PhotoSaver {
             }))
         }
         let note = dng == nil ? nil : "Saved, but without the RAW file"
-        attempts.append(("photo", note, { { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil) } }))
+        attempts.append(("photo", note, { return { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil) } }))
         attempts.append(("plain photo", note, {
             // Encoded afresh, with none of the camera's notes.
             guard let plain = UIImage(data: picture)?.jpegData(compressionQuality: 0.94) else { return nil }
