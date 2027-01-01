@@ -227,6 +227,7 @@ final class Camera: NSObject, ObservableObject {
             self.queue.async {
                 if !self.configured { self.configure(front: false, ultra: false) }
                 guard self.configured else { return }
+                if self.filming, self.session.outputs.contains(self.audioOutput) { self.takeAudioSession() }
                 if !self.session.isRunning { self.session.startRunning() }
                 self.startMeter()
             }
@@ -345,6 +346,8 @@ final class Camera: NSObject, ObservableObject {
             withDevice { if $0.hasTorch { $0.torchMode = .off } }
         }
         video = on
+        // Set before the microphone starts, so a click can't take the audio session from it.
+        if on { Clicks.shared.microphone = true }
         manual = false
         dial = .exposure
         shareTape()

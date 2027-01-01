@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import UIKit
 import XCTest
 @testable import Clunk
@@ -37,6 +38,23 @@ final class VideoTests: XCTestCase {
             shot.name = name
             shot.lifetime = .keepAlways
             add(shot)
+        }
+    }
+
+    /// The glitch band should be broken up by white dashes, not buried under them.
+    func testTrackingBandStaysSeeThrough() {
+        let area = CGRect(x: 0, y: 0, width: 1080, height: 110)
+        let black = CIImage(color: .black).cropped(to: area)
+        for level in [Float(0.72), 0.82] {
+            let mean = CIFilter.areaAverage()
+            mean.inputImage = VHS.flecks(black, in: area, unit: 1, level: level)
+            mean.extent = area
+            var out = [Float](repeating: 0, count: 4)
+            Grader.context.render(mean.outputImage!, toBitmap: &out, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                  format: .RGBAf, colorSpace: nil)
+            print("fleck cover at \(level): \(out[0])")
+            XCTAssertGreaterThan(out[0], 0.01)
+            XCTAssertLessThan(out[0], 0.3)
         }
     }
 

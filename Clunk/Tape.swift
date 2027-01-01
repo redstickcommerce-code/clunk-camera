@@ -29,7 +29,7 @@ enum VHS {
 
         image = tracking(image, unit: unit, wear: wear, time: time)
         image = scanLines(image, unit: unit)
-        image = snow(image, unit: unit, amount: 0.05 + 0.1 * wear)
+        image = snow(image, unit: unit, amount: 0.07 + 0.13 * wear)
         return image.cropped(to: area)
     }
 
@@ -69,7 +69,7 @@ enum VHS {
             let sway = CGFloat(sin(time * 23 + Double(i) * 1.9)) * 10 + CGFloat(3 - i) * 14
             shove(CGRect(x: area.minX, y: area.minY + CGFloat(i) * foot / 3, width: area.width, height: foot / 3), by: sway * unit * (0.5 + wear))
         }
-        out = flecks(out, in: CGRect(x: area.minX, y: area.minY, width: area.width, height: foot), unit: unit, level: 0.8)
+        out = flecks(out, in: CGRect(x: area.minX, y: area.minY, width: area.width, height: foot), unit: unit, level: 0.72)
 
         guard wear > 0 else { return out }
         let cycle = 9 - 5 * Double(wear)
@@ -85,14 +85,17 @@ enum VHS {
                 shove(strip, by: CGFloat(bend) * unit * (0.4 + wear))
             }
             out = flecks(out, in: CGRect(x: area.minX, y: bottom, width: area.width, height: height).intersection(area),
-                         unit: unit, level: Float(0.95 - 0.1 * wear))
+                         unit: unit, level: Float(0.82 - 0.1 * wear))
         }
         return out
     }
 
-    private static func noise(stretch: CGSize) -> CIImage? {
+    private static func noise(stretch: CGSize, over area: CGRect) -> CIImage? {
         let shift = CGAffineTransform(translationX: -CGFloat.random(in: 0...500), y: -CGFloat.random(in: 0...500))
         return CIFilter.randomGenerator().outputImage?.transformed(by: shift.scaledBy(x: stretch.width, y: stretch.height))
+            .cropped(to: area)
+            // The generator's alpha is random too, and would push most values up to white.
+            .settingAlphaOne(in: area)
     }
 
     private static func grey(_ image: CIImage, gain: CGFloat, bias: CGFloat) -> CIImage? {
@@ -107,8 +110,8 @@ enum VHS {
     }
 
     /// Short white dashes where the tape has lost its coating.
-    private static func flecks(_ image: CIImage, in strip: CGRect, unit: CGFloat, level: Float) -> CIImage {
-        guard !strip.isEmpty, let dots = noise(stretch: CGSize(width: 26 * unit, height: 3 * unit)).flatMap({ grey($0, gain: 1, bias: 0) })
+    static func flecks(_ image: CIImage, in strip: CGRect, unit: CGFloat, level: Float) -> CIImage {
+        guard !strip.isEmpty, let dots = noise(stretch: CGSize(width: 26 * unit, height: 3 * unit), over: strip).flatMap({ grey($0, gain: 1, bias: 0) })
         else { return image }
         let cut = CIFilter.colorThreshold()
         cut.inputImage = dots.cropped(to: strip)
@@ -133,7 +136,7 @@ enum VHS {
     }
 
     private static func snow(_ image: CIImage, unit: CGFloat, amount: CGFloat) -> CIImage {
-        guard let static_ = noise(stretch: CGSize(width: 5 * unit, height: 2 * unit)).flatMap({ grey($0, gain: amount, bias: 0.5 - amount / 2) })
+        guard let static_ = noise(stretch: CGSize(width: 5 * unit, height: 2 * unit), over: image.extent).flatMap({ grey($0, gain: amount, bias: 0.5 - amount / 2) })
         else { return image }
         let blend = CIFilter.overlayBlendMode()
         blend.inputImage = static_.cropped(to: image.extent)
