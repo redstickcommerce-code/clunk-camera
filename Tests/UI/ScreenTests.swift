@@ -143,6 +143,10 @@ final class ScreenTests: XCTestCase {
         bayou?.tap()
         sleep(2)
         snap("8 lab")
+        app.buttons["Save a copy to Photos"].tap()
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        if board.buttons["Allow"].waitForExistence(timeout: 5) { board.buttons["Allow"].tap() }
+        XCTAssertTrue(app.staticTexts["Saved to Photos"].waitForExistence(timeout: 10), "the copy should reach Photos")
         app.buttons["Color"].tap()
         let warmth = element("Warmth")
         XCTAssertTrue(warmth.waitForExistence(timeout: 2))

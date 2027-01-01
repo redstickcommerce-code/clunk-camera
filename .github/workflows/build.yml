@@ -47,7 +47,12 @@ jobs:
         run: |
           set -o pipefail
           ID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F-]{36}')
-          xcrun simctl boot "$ID" &
+          xcrun simctl bootstatus "$ID" -b
+          # The unit tests really save to Photos. The screen tests answer the permission question themselves.
+          if [ "${{ matrix.suite }}" = ClunkTests ]; then
+            APP=$(sed -n 's/.*PRODUCT_BUNDLE_IDENTIFIER: //p' project.yml)
+            xcrun simctl privacy "$ID" grant photos-add "$APP"
+          fi
           xcodebuild test -project Clunk.xcodeproj -scheme Clunk -destination "id=$ID" -derivedDataPath build \
             -only-testing:${{ matrix.suite }} -resultBundlePath result.xcresult CODE_SIGNING_ALLOWED=NO | tee test.log
       - name: Collect screenshots

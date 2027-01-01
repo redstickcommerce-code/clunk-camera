@@ -11,6 +11,7 @@ struct SettingsView: View {
     @AppStorage("leftWheel") private var leftWheel = ""
     @AppStorage(Clicks.modeKey) private var sounds = 1
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(PhotoSaver.problemKey) private var saveProblem = ""
     @State private var picking = false
     @State private var choosing = false
 
@@ -72,6 +73,18 @@ struct SettingsView: View {
                     Text("Photos")
                 } footer: {
                     Text("Natural processing develops the RAW with little smoothing or sharpening, so real grain stays. Photos take a little longer, and may look slightly different from the viewfinder.")
+                }
+                if !saveProblem.isEmpty {
+                    Section {
+                        Text(saveProblem).font(.footnote.monospaced()).textSelection(.enabled)
+                        Button("Open Clunk in iPhone Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    } header: {
+                        Text("Last problem saving to Photos")
+                    } footer: {
+                        Text("Your shots are still in Clunk’s gallery. Open one and use the save button to try again.")
+                    }
                 }
                 Section {
                     Toggle("VHS filter", isOn: $camera.vhs)

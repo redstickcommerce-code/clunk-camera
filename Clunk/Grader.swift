@@ -287,6 +287,8 @@ enum Grader {
         var image = grade(shape(source, recipe.edit), recipe)
         if recipe.edit.stamp { image = stamped(image, date: date) }
 
+        // Apple's private notes describe the untouched original, so they don't belong on a finished picture.
+        properties[kCGImagePropertyMakerAppleDictionary as String] = nil
         // The pixels are upright now, so the old rotation tags must go.
         properties[kCGImagePropertyOrientation as String] = 1
         let tiffKey = kCGImagePropertyTIFFDictionary as String

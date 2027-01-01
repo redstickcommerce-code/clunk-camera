@@ -901,35 +901,82 @@ final class Camera: NSObject, ObservableObject {
     }
 }
 
-/// Adds finished pictures to Photos.
+/// Adds finished pictures to Photos. If Photos refuses one, simpler versions of it are tried before giving up.
 enum PhotoSaver {
-    /// Calls `done` on the main thread, with a message if the picture wasn't saved.
+    /// Where the last refusal is kept, for Settings to show.
+    static let problemKey = "saveProblem"
+    private typealias Attempt = (name: String, note: String?, fill: () throws -> Void)
+
+    /// Calls `done` on the main thread, with a message if something went wrong.
     static func save(movie: URL, done: @escaping (String?) -> Void) {
-        add(done) { $0.addResource(with: .video, fileURL: movie, options: nil) }
+        run([("video", nil, { PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: movie, options: nil) })], done)
     }
 
     static func save(_ picture: Data, dng: Data?, done: @escaping (String?) -> Void) {
-        add(done) { request in
-            request.addResource(with: .photo, data: picture, options: nil)
-            if let dng {
-                let options = PHAssetResourceCreationOptions()
-                options.uniformTypeIdentifier = "com.adobe.raw-image"
-                request.addResource(with: .alternatePhoto, data: dng, options: options)
+        // Files with a proper ending leave Photos nothing to guess about the format.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let heic = picture.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8)
+        let file = folder.appendingPathComponent(heic ? "Clunk.heic" : "Clunk.jpg")
+        let rawFile = folder.appendingPathComponent("Clunk.dng")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? picture.write(to: file)
+        try? dng?.write(to: rawFile)
+
+        var attempts: [Attempt] = []
+        if dng != nil {
+            attempts.append(("photo and RAW", nil, {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, fileURL: file, options: nil)
+                request.addResource(with: .alternatePhoto, fileURL: rawFile, options: nil)
+            }))
+        }
+        let note = dng == nil ? nil : "Saved, but without the RAW file"
+        attempts.append(("photo", note, { PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil) }))
+        attempts.append(("plain photo", note, {
+            guard let image = UIImage(data: picture) else { throw CocoaError(.fileReadCorruptFile) }
+            PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }))
+        run(attempts) { problem in
+            try? FileManager.default.removeItem(at: folder)
+            done(problem)
+        }
+    }
+
+    private static func run(_ attempts: [Attempt], _ done: @escaping (String?) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                finish("Not saved. Allow Photos in Settings, Clunk", log: "no permission (\(status.rawValue))", done)
+                return
+            }
+            attempt(attempts, log: [], done)
+        }
+    }
+
+    private static func attempt(_ attempts: [Attempt], log: [String], _ done: @escaping (String?) -> Void) {
+        guard let now = attempts.first else {
+            let codes = log.last.map { " (\($0))" } ?? ""
+            finish("Photos refused that one\(codes)", log: log.joined(separator: "\n"), done)
+            return
+        }
+        var thrown: Error?
+        PHPhotoLibrary.shared().performChanges {
+            do { try now.fill() } catch { thrown = error }
+        } completionHandler: { saved, error in
+            if saved, thrown == nil {
+                finish(now.note, log: log.isEmpty ? nil : log.joined(separator: "\n") + "\nsaved as \(now.name)", done)
+            } else {
+                let why = (thrown ?? error) as NSError?
+                let line = "\(now.name): \(why?.domain ?? "no reason") \(why?.code ?? 0)"
+                NSLog("Clunk save failed, %@", line)
+                attempt(Array(attempts.dropFirst()), log: log + [line], done)
             }
         }
     }
 
-    private static func add(_ done: @escaping (String?) -> Void, _ fill: @escaping (PHAssetCreationRequest) -> Void) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { done("Not saved. Allow Photos in Settings, Clunk") }
-                return
-            }
-            PHPhotoLibrary.shared().performChanges {
-                fill(PHAssetCreationRequest.forAsset())
-            } completionHandler: { saved, _ in
-                DispatchQueue.main.async { done(saved ? nil : "Photos couldn’t save that one") }
-            }
+    private static func finish(_ message: String?, log: String?, _ done: @escaping (String?) -> Void) {
+        DispatchQueue.main.async {
+            UserDefaults.standard.set(log, forKey: problemKey)
+            done(message)
         }
     }
 }
