@@ -2,16 +2,23 @@
 
 A tactile film-look camera for iPhone. Needs iOS 17.2 or later.
 
-## Get the app without a Mac
+## Install it
 
-1. Make a new GitHub repository and upload everything in this folder, including the hidden `.github` folder.
-2. Open the **Actions** tab and wait for **Build Clunk** to finish.
-3. Open the finished run, download **Clunk** under Artifacts, and unzip it to get `Clunk.ipa`.
-4. On a Windows PC, install the IPA with Sideloadly over USB, signed with your own Apple Account.
-5. On the iPhone, turn on Settings > Privacy & Security > Developer Mode, and trust your account under
+1. Download `Clunk.ipa` from [Releases](https://github.com/redstickcommerce-code/clunk-camera/releases/latest).
+2. On a computer, install [iloader](https://iloader.app) (Windows, Mac or Linux) or [Sideloadly](https://sideloadly.io)
+   (Windows or Mac). Windows also needs iTunes.
+3. Connect the iPhone by USB, sign in to the tool with your Apple Account, and import `Clunk.ipa`.
+4. On the iPhone, turn on Settings > Privacy & Security > Developer Mode, and trust your account under
    Settings > General > VPN & Device Management.
 
-With a free Apple Account the app stops opening after 7 days, until you install the same IPA again.
+With a free Apple Account the app stops opening after 7 days, until you install the same IPA again over the old one.
+Deleting the app deletes the photos in its gallery. Copies saved to Photos stay.
+
+Clunk's layout is inspired by (Not Boring) Camera. Clunk isn't connected to it or its makers.
+
+## Build it yourself
+
+Fork this repository, open the **Actions** tab and run **Build Clunk**. The finished run has **Clunk** under Artifacts.
 
 ## With a Mac
 
