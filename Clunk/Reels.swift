@@ -215,16 +215,20 @@ enum Super8 {
         let phase = time.truncatingRemainder(dividingBy: cycle) / 2.2
         guard phase < 1 else { return image }
         let e = image.extent
-        let strength = CGFloat(sin(phase * .pi)) * (0.45 + 0.4 * wear)
+        let strength = CGFloat(sin(phase * .pi)) * (0.75 + 0.25 * wear)
         let left = Film.chance(turn, 5) < 0.5
         let f = CIFilter.radialGradient()
         let up: CGFloat = 0.2 + 0.6 * Film.chance(turn, 6) + 0.15 * CGFloat(phase)
         f.center = CGPoint(x: left ? e.minX : e.maxX, y: e.minY + e.height * up)
         f.radius0 = 0
         f.radius1 = Float(min(e.width, e.height) * 0.62)
-        f.color0 = CIColor(red: strength, green: strength * 0.42, blue: strength * 0.1)
+        f.color0 = CIColor(red: strength, green: strength * 0.64, blue: strength * 0.3)
         f.color1 = CIColor(red: 0, green: 0, blue: 0)
-        return Film.screen(f.outputImage, over: image)
+        // Falls away gently, so the glow has no visible rim.
+        let soft = CIFilter.gammaAdjust()
+        soft.inputImage = f.outputImage
+        soft.power = 2.2
+        return Film.screen(soft.outputImage, over: image)
     }
 
     private static func dirt(_ image: CIImage, unit: CGFloat, wear: CGFloat, step: Int) -> CIImage {
@@ -334,7 +338,7 @@ enum MiniDV {
         f.radius = 90
         f.angle = .pi / 2
         guard let light = f.outputImage else { return image }
-        let back = Film.tint(light, (0.75, 0.7, 0.85)).transformed(by: CGAffineTransform(scaleX: 1 / shrink, y: 1 / shrink))
+        let back = Film.tint(Film.blur(light, 1.5), (0.24, 0.22, 0.28)).transformed(by: CGAffineTransform(scaleX: 1 / shrink, y: 1 / shrink))
         return Film.screen(back.composited(over: CIImage(color: .black)), over: image)
     }
 
@@ -384,8 +388,8 @@ enum Tube {
         mix.backgroundImage = VHS.smear(picture, 20 * unit)
         var image = mix.outputImage?.cropped(to: area) ?? picture
         image = fringed(image, by: 2.6 * unit)
-        image = Film.tone(image, saturation: 1.18, contrast: 0.88, brightness: 0.02)
-        image = Film.tint(image, (1.03, 1, 0.92), lift: (0.006, 0.008, 0.012))
+        image = Film.tone(image, saturation: 1.18, contrast: 0.97, brightness: 0)
+        image = Film.tint(image, (1.03, 1, 0.92), lift: (0.002, 0.003, 0.005))
 
         if let glow, glow.extent.width > 0, glow.extent.height > 0 {
             let size = CGAffineTransform(translationX: area.minX, y: area.minY)

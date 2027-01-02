@@ -93,7 +93,9 @@ final class VideoTests: XCTestCase {
             keep(image, "reel Tube trail \(wear)")
             tails.append(mean(image, in: passed)[0])
             for i in 21...110 { image = projector.play(room, tape, time: 100 + Double(i) / 30, date: Date()) }
-            XCTAssertLessThan(mean(image, in: passed)[0], 0.05, "the trail should fade")
+            let never = Projector().play(room, tape, time: 104, date: Date())
+            XCTAssertEqual(mean(image, in: passed)[0], mean(never, in: passed)[0], accuracy: 0.005, "the trail should fade away")
+            XCTAssertLessThan(mean(never, in: passed)[0], 0.05, "a dark room should stay dark")
         }
         XCTAssertGreaterThan(tails[1], tails[0] + 0.1)
     }
