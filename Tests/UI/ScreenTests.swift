@@ -7,7 +7,7 @@ final class ScreenTests: XCTestCase {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
         app = XCUIApplication()
-        app.launchArguments = ["-seedRoll", "-look", "porch", "-pickedBody", "YES"]
+        app.launchArguments = ["-seedRoll", "-look", "porch", "-reel", "VHS", "-pickedBody", "YES"]
         app.launch()
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let allow = board.buttons["Allow"]
@@ -99,9 +99,28 @@ final class ScreenTests: XCTestCase {
         let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if board.buttons["Allow"].waitForExistence(timeout: 3) { board.buttons["Allow"].tap() }
         XCTAssertTrue(element("Record video").waitForExistence(timeout: 3))
-        XCTAssertTrue(element("VHS filter").isHittable)
+        for reel in ["Clean", "VHS", "Super 8", "MiniDV", "Tube TV"] { XCTAssertTrue(element("\(reel) video").isHittable, reel) }
+        sleep(1)
+        snap("M video tray")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        XCTAssertTrue(element("Tube TV video").isHittable && element("Settings").isHittable && element("Photo mode").isHittable)
+        snap("N video tray landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
         element("Controls").tap()
         XCTAssertTrue(element("Tape wear setting").waitForExistence(timeout: 2))
+        let style = element("Video style")
+        XCTAssertEqual(style.value as? String, "VHS")
+        roll(style, up: true, flat: true)
+        XCTAssertNotEqual(style.value as? String, "VHS", "the top wheel should change the style")
+        snap("O style wheel")
+        element("Controls").tap()
+        sleep(1)
+        element("Super 8 video").tap()
+        element("Controls").tap()
+        XCTAssertEqual(style.value as? String, "Super 8")
+        XCTAssertTrue(element("Film wear setting").waitForExistence(timeout: 2))
         sleep(1)
         snap("A video")
         XCUIDevice.shared.orientation = .landscapeLeft

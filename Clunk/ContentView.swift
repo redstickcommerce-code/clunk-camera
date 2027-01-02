@@ -143,6 +143,7 @@ struct ContentView: View {
                 mode("Photo", "camera.fill", on: !camera.video) { camera.setVideo(false) }
                 mode("Video", "video.fill", on: camera.video) { camera.setVideo(true) }
             }
+            if camera.video { reels }
             HStack(spacing: 0) { keys }
             looks
             dials
@@ -163,11 +164,27 @@ struct ContentView: View {
         .accessibilityLabel("\(name) mode").accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// Which old camera the movie should look like.
+    private var reels: some View {
+        HStack(spacing: 5) {
+            ForEach(Reel.allCases) { reel in
+                let on = camera.reel == reel
+                Button {
+                    Haptics.key()
+                    camera.reel = reel
+                } label: {
+                    Text(reel.rawValue).font(.system(size: 12, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity).frame(height: 40)
+                        .background(on ? skin.pop : .white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                        .foregroundStyle(on ? skin.onPop : .white)
+                }
+                .accessibilityLabel("\(reel.rawValue) video").accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
     @ViewBuilder private var keys: some View {
-        if camera.video {
-            key(camera.vhs, "VHS filter") { camera.vhs.toggle() } label: { Text("VHS") }
-            Spacer(minLength: 0)
-        } else if camera.hasRAW {
+        if !camera.video, camera.hasRAW {
             key(camera.raw, "Save RAW") { camera.raw.toggle() } label: { Text("RAW") }
             Spacer(minLength: 0)
         }
@@ -269,7 +286,7 @@ struct ContentView: View {
     /// The settings along the bottom of the picture. The outlined one answers to the right wheel.
     private var shownDials: [Dial] {
         var list = camera.manual ? Dial.byHand : [.exposure]
-        if camera.video && camera.vhs { list.insert(.wear, at: 0) }
+        if camera.vintage { list.insert(.wear, at: 0) }
         if !list.contains(camera.dial) { list.insert(camera.dial, at: 0) }
         return list
     }
@@ -314,7 +331,7 @@ struct ContentView: View {
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("\(dial.rawValue) setting")
+        .accessibilityLabel("\(camera.name(dial)) setting")
         .accessibilityValue(camera.label(dial))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -333,24 +350,31 @@ struct ContentView: View {
     }
 
     private var topDial: Dial? { Dial(rawValue: leftWheel) }
+    /// In video, the top wheel rolls through the old cameras in place of the looks.
+    private var topReel: Bool { camera.video && topDial == nil }
 
     /// Ticks beside the wheel that is rolling, with its name and value turned to stay readable.
     private func scale(_ wheel: Rolling) -> some View {
         let dial = wheel == .right ? camera.dial : topDial
-        let place = dial.map { camera.position[$0] ?? 0 } ?? camera.looks.firstIndex { $0.id == camera.lookID } ?? 0
+        let reels = wheel == .top && topReel
+        let place = dial.map { camera.position[$0] ?? 0 }
+            ?? (reels ? Reel.allCases.firstIndex(of: camera.reel) : camera.looks.firstIndex { $0.id == camera.lookID }) ?? 0
+        let title = dial.map { camera.name($0) } ?? (reels ? "Video" : "Look")
+        let value = dial.map { camera.label($0) } ?? (reels ? camera.reel.rawValue : Look.find(camera.lookID).name)
+        let count = dial.map { camera.labels($0).count } ?? (reels ? Reel.allCases.count : camera.looks.count)
         let side = hold.sideways
         // Text starts from the ticks: against the right edge, or hanging from the top one.
         let lean: HorizontalAlignment = wheel == .right ? (side ? .center : .trailing) : !side ? .center : hold == .left ? .leading : .trailing
         let words = VStack(alignment: lean, spacing: 0) {
-            Text((dial?.rawValue ?? "Look").uppercased()).font(.system(size: 14, weight: .medium, design: .monospaced))
-            Text(dial.map { camera.label($0) } ?? Look.find(camera.lookID).name).font(.system(size: 25, weight: .heavy, design: .rounded))
+            Text(title.uppercased()).font(.system(size: 14, weight: .medium, design: .monospaced))
+            Text(value).font(.system(size: 25, weight: .heavy, design: .rounded))
         }
         .lineLimit(1).foregroundStyle(.white).shadow(color: .black.opacity(0.7), radius: 3)
         .frame(width: 180, alignment: Alignment(horizontal: lean, vertical: .center))
         .rotationEffect(hold.angle)
         let p = Self.picture
         return ZStack {
-            WheelScale(axis: wheel == .right ? .vertical : .horizontal, count: dial.map { camera.labels($0).count } ?? camera.looks.count,
+            WheelScale(axis: wheel == .right ? .vertical : .horizontal, count: count,
                        position: place, home: dial?.home ?? 0, color: skin.pop)
                 .position(wheel == .right ? CGPoint(x: p.width - 18, y: p.height / 2) : CGPoint(x: p.width / 2, y: 18))
             words.position(wheel == .right ? CGPoint(x: p.width - (side ? 62 : 128), y: p.height / 2)
@@ -451,7 +475,7 @@ struct ContentView: View {
                             camera.dial = dial
                         } label: {
                             VStack(spacing: 1) {
-                                Text(dial.rawValue).font(.system(size: 13, weight: .medium, design: .rounded))
+                                Text(camera.name(dial)).font(.system(size: 13, weight: .medium, design: .rounded))
                                 Text(camera.label(dial)).font(.system(size: 14, weight: .heavy, design: .rounded).monospacedDigit())
                             }
                             .frame(width: 76, height: 44)
@@ -480,7 +504,7 @@ struct ContentView: View {
     }
 
     private var rightWheel: some View {
-        Wheel(color: skin.pop, ground: ground, size: CGSize(width: 73, height: 156), name: camera.dial.rawValue, value: camera.label(camera.dial),
+        Wheel(color: skin.pop, ground: ground, size: CGSize(width: 73, height: 156), name: camera.name(camera.dial), value: camera.label(camera.dial),
               step: { camera.turn(camera.dial, $0) }, reset: { camera.reset(camera.dial) }, moved: { show(.right) })
     }
 
@@ -489,6 +513,9 @@ struct ContentView: View {
         if let dial = topDial {
             Wheel(axis: .horizontal, color: skin.keyLow, ground: ground, size: size, name: dial.rawValue, value: camera.label(dial),
                   step: { camera.turn(dial, $0) }, reset: { camera.reset(dial) }, moved: { show(.top) })
+        } else if topReel {
+            Wheel(axis: .horizontal, color: skin.keyLow, ground: ground, size: size, name: "Video style", value: camera.reel.rawValue,
+                  step: { camera.stepReel($0) }, reset: { camera.reel = .clean }, moved: { show(.top) })
         } else {
             Wheel(axis: .horizontal, color: skin.keyLow, ground: ground, size: size, name: "Look", value: Look.find(camera.lookID).name,
                   step: { camera.stepLook($0) }, reset: { camera.lookID = "plain" }, moved: { show(.top) })

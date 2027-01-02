@@ -41,6 +41,87 @@ final class VideoTests: XCTestCase {
         }
     }
 
+    private func keep(_ image: CIImage, _ name: String) {
+        let shot = XCTAttachment(image: UIImage(cgImage: Grader.context.createCGImage(image, from: image.extent)!))
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func mean(_ image: CIImage, in area: CGRect) -> [Float] {
+        let f = CIFilter.areaAverage()
+        f.inputImage = image
+        f.extent = area
+        var out = [Float](repeating: 0, count: 4)
+        Grader.context.render(f.outputImage!, toBitmap: &out, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                              format: .RGBAf, colorSpace: nil)
+        return out
+    }
+
+    func testEveryReelKeepsShapeAndShowsSamples() {
+        for reel in [Reel.super8, .miniDV, .tube] {
+            for (size, wear, time) in [(CGSize(width: 1080, height: 1440), Float(0.5), 1.1),
+                                       (CGSize(width: 1440, height: 1080), Float(1), 2.2),
+                                       (CGSize(width: 1080, height: 1440), Float(0), 5.0)] {
+                let source = scene(size)
+                let image = Projector().play(source, Tape(reel: reel, wear: wear), time: time, date: Date())
+                XCTAssertEqual(image.extent, source.extent)
+                let level = mean(image, in: image.extent)
+                XCTAssertEqual(level[3], 1, accuracy: 0.01, "\(reel.rawValue) should stay solid")
+                XCTAssertGreaterThan(level[0] + level[1] + level[2], 0.2, "\(reel.rawValue) should not go dark")
+                keep(image, "reel \(reel.rawValue) \(wear)")
+            }
+        }
+        let source = scene(CGSize(width: 300, height: 400))
+        XCTAssertTrue(Projector().play(source, Tape(reel: .clean), time: 1, date: Date()) === source)
+    }
+
+    /// A light crossing a dark room should leave a tail behind it, longer with the dial up, that fades away.
+    func testTubeLeavesTrails() {
+        let size = CGSize(width: 1440, height: 1080)
+        let room = CIImage(color: CIColor(red: 0.03, green: 0.03, blue: 0.05)).cropped(to: CGRect(origin: .zero, size: size))
+        func lamp(_ x: CGFloat) -> CIImage {
+            CIImage(color: .white).cropped(to: CGRect(x: x, y: 500, width: 70, height: 70)).composited(over: room)
+        }
+        let passed = CGRect(x: 760, y: 515, width: 40, height: 40)
+        var tails: [Float] = []
+        for wear in [Float(0), 1] {
+            let projector = Projector()
+            let tape = Tape(reel: .tube, wear: wear)
+            var image = room
+            for i in 0...20 { image = projector.play(lamp(200 + CGFloat(i) * 40), tape, time: 100 + Double(i) / 30, date: Date()) }
+            keep(image, "reel Tube trail \(wear)")
+            tails.append(mean(image, in: passed)[0])
+            for i in 21...110 { image = projector.play(room, tape, time: 100 + Double(i) / 30, date: Date()) }
+            XCTAssertLessThan(mean(image, in: passed)[0], 0.05, "the trail should fade")
+        }
+        XCTAssertGreaterThan(tails[1], tails[0] + 0.1)
+    }
+
+    func testOldSound() {
+        func play(_ reel: Reel, _ input: [Int16]) -> [Int16] {
+            var sound = OldSound()
+            var out = input
+            // In pieces, as the microphone delivers it.
+            for start in stride(from: 0, to: out.count, by: 1000) {
+                out[start..<min(start + 1000, out.count)].withUnsafeMutableBufferPointer { sound.play($0, rate: 44_100, as: reel) }
+            }
+            return out
+        }
+        func power(_ s: [Int16]) -> Double { (s.reduce(0) { $0 + Double($1) * Double($1) } / Double(s.count)).squareRoot() }
+        let silence = [Int16](repeating: 0, count: 44_100)
+        let voice = (0..<44_100).map { Int16(8000 * sin(Double($0) * 2 * .pi * 600 / 44_100)) }
+        let loud = (0..<44_100).map { $0 / 40 % 2 == 0 ? Int16.max : Int16.min }
+        for reel in Reel.allCases {
+            print("sound \(reel.rawValue): silence \(power(play(reel, silence))), voice \(power(play(reel, voice)))")
+            _ = play(reel, loud)
+            XCTAssertGreaterThan(power(play(reel, voice)), 2500, "a voice should stay clear on \(reel.rawValue)")
+        }
+        XCTAssertEqual(play(.miniDV, voice), voice)
+        XCTAssertGreaterThan(power(play(.super8, silence)), 50, "the projector should be heard")
+        XCTAssertLessThan(power(play(.super8, silence)), 1000)
+    }
+
     /// The glitch band should be broken up by white dashes, not buried under them.
     func testTrackingBandStaysSeeThrough() {
         let area = CGRect(x: 0, y: 0, width: 1080, height: 110)

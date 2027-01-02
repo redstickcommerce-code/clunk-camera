@@ -78,17 +78,16 @@ final class Recorder {
         return stored
     }
 
-    func add(sound: CMSampleBuffer, old: Bool) {
+    func add(sound: CMSampleBuffer, as reel: Reel) {
         guard let audio, let start, writer.status == .writing, audio.isReadyForMoreMediaData,
               CMSampleBufferGetPresentationTimeStamp(sound) >= start else { return }
-        if old { age(sound) }
+        if reel != .clean { age(sound, as: reel) }
         audio.append(sound)
     }
 
-    private var tone: Float = 0
+    private var old = OldSound()
 
-    /// Dulls the treble and adds a little hiss, like a cassette's mono track.
-    private func age(_ sound: CMSampleBuffer) {
+    private func age(_ sound: CMSampleBuffer, as reel: Reel) {
         guard let format = CMSampleBufferGetFormatDescription(sound),
               let kind = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
               kind.mFormatID == kAudioFormatLinearPCM, kind.mBitsPerChannel == 16, kind.mChannelsPerFrame == 1,
@@ -99,10 +98,7 @@ final class Recorder {
         guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &length, totalLengthOut: nil, dataPointerOut: &bytes) == noErr,
               let bytes else { return }
         bytes.withMemoryRebound(to: Int16.self, capacity: length / 2) { samples in
-            for i in 0..<(length / 2) {
-                tone += 0.45 * (Float(samples[i]) - tone)
-                samples[i] = Int16(max(-32_000, min(32_000, tone + Float.random(in: -70...70))))
-            }
+            old.play(UnsafeMutableBufferPointer(start: samples, count: length / 2), rate: kind.mSampleRate, as: reel)
         }
     }
 

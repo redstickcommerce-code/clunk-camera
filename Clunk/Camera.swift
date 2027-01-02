@@ -120,9 +120,10 @@ final class Camera: NSObject, ObservableObject {
     @Published private(set) var recording = false
     /// Seconds recorded so far.
     @Published private(set) var recorded = 0
-    @Published var vhs: Bool = UserDefaults.standard.object(forKey: "vhs") as? Bool ?? true {
+    /// The old camera that movies imitate.
+    @Published var reel: Reel = Camera.savedReel {
         didSet {
-            UserDefaults.standard.set(vhs, forKey: "vhs")
+            UserDefaults.standard.set(reel.rawValue, forKey: "reel")
             if !dials.contains(dial) { dial = .exposure }
             shareTape()
         }
@@ -130,6 +131,19 @@ final class Camera: NSObject, ObservableObject {
     @Published var tapeDate: Bool = UserDefaults.standard.object(forKey: "tapeDate") as? Bool ?? true {
         didSet { UserDefaults.standard.set(tapeDate, forKey: "tapeDate"); shareTape() }
     }
+
+    @Published var oldSound: Bool = UserDefaults.standard.object(forKey: "oldSound") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(oldSound, forKey: "oldSound"); shareTape() }
+    }
+
+    /// Versions before 2.4 only had VHS, on or off.
+    private static var savedReel: Reel {
+        let saved = UserDefaults.standard
+        return Reel(rawValue: saved.string(forKey: "reel") ?? "") ?? (saved.object(forKey: "vhs") as? Bool == false ? .clean : .vhs)
+    }
+
+    /// True while movies are being made to look old.
+    var vintage: Bool { video && reel != .clean }
 
     static let ratios: [(String, CGFloat)] = [("3:4", 3.0 / 4), ("2:3", 2.0 / 3), ("1:1", 1), ("9:16", 9.0 / 16)]
     var ratioValue: CGFloat { Self.ratios.first { $0.0 == ratio }?.1 ?? 0.75 }
@@ -167,6 +181,9 @@ final class Camera: NSObject, ObservableObject {
     private var recordingWanted = false
     private var recordSound = false
     private var flipRecording = false
+    private let screenProjector = Projector()
+    private let movieProjector = Projector()
+    private var lastBeat = 0
 
     // MARK: Picture recipe, shared between queues
 
@@ -179,6 +196,7 @@ final class Camera: NSObject, ObservableObject {
     private var sharedZoom: CGFloat = 1
     private var sharedAids = Aids()
     private var sharedTape: Tape?
+    private var sharedOldSound = true
     private var sharedHold = Hold.upright
     private var frameCount = 0
     private var punchReset: DispatchWorkItem?
@@ -456,8 +474,9 @@ final class Camera: NSObject, ObservableObject {
     }
 
     private func shareTape() {
-        let tape = video && vhs ? Tape(wear: Float(position[.wear] ?? 5) / 10, date: tapeDate) : nil
+        let tape = vintage ? Tape(reel: reel, wear: Float(position[.wear] ?? 5) / 10, date: tapeDate) : nil
         lock.lock()
+        sharedOldSound = oldSound
         sharedTape = tape
         lock.unlock()
     }
@@ -549,7 +568,7 @@ final class Camera: NSObject, ObservableObject {
 
     // MARK: The wheels
 
-    var dials: [Dial] { (manual ? Dial.byHand : []) + [.exposure] + (video && vhs ? [.wear] : []) + Dial.finish }
+    var dials: [Dial] { (manual ? Dial.byHand : []) + [.exposure] + (vintage ? [.wear] : []) + Dial.finish }
 
     func setManual(_ on: Bool) {
         manual = on
@@ -572,6 +591,19 @@ final class Camera: NSObject, ObservableObject {
         lookID = looks[next].id
         return true
     }
+
+    /// Moves to a neighbouring old camera. Returns false at either end of the list.
+    func stepReel(_ steps: Int) -> Bool {
+        let all = Reel.allCases
+        let now = all.firstIndex(of: reel) ?? 0
+        let next = min(max(now + steps, 0), all.count - 1)
+        guard next != now else { return false }
+        reel = all[next]
+        return true
+    }
+
+    /// The wear dial is named after what it does to the chosen old camera.
+    func name(_ d: Dial) -> String { d == .wear ? reel.wearName : d.rawValue }
 
     func labels(_ d: Dial) -> [String] {
         switch d {
@@ -1013,9 +1045,9 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         if output === audioOutput {
             lock.lock()
-            let old = sharedTape != nil
+            let reel = sharedOldSound ? sharedTape?.reel ?? .clean : .clean
             lock.unlock()
-            recorder?.add(sound: sampleBuffer, old: old)
+            recorder?.add(sound: sampleBuffer, as: reel)
             return
         }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -1026,6 +1058,12 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         let hold = sharedHold
         lock.unlock()
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if let rate = tape?.reel.rate {
+            // Film takes fewer pictures a second, so let the others go by.
+            let beat = Int(time.seconds * rate)
+            guard beat != lastBeat else { return }
+            lastBeat = beat
+        }
         let base = Grader.shape(Grader.stand(CIImage(cvPixelBuffer: buffer), hold), recipe.edit, punch: recordingWanted ? 1 : punch)
         var clean = Grader.grade(base, recipe)
 
@@ -1034,15 +1072,13 @@ extension Camera: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDa
         if recordingWanted, flipRecording {
             movie = clean.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -clean.extent.width, y: 0))
         }
-        func play(_ image: CIImage) -> CIImage {
-            guard let tape else { return image }
-            let played = VHS.play(image, tape, time: time.seconds)
-            return tape.date ? VHS.dated(played, Date()) : played
+        func play(_ image: CIImage, on projector: Projector) -> CIImage {
+            tape.map { projector.play(image, $0, time: time.seconds, date: Date()) } ?? image
         }
-        clean = play(clean)
+        clean = play(clean, on: screenProjector)
         var shown = clean
         if recordingWanted {
-            let kept = record(flipRecording ? play(movie) : clean, at: time)
+            let kept = record(flipRecording ? play(movie, on: movieProjector) : clean, at: time)
             if let kept, !flipRecording, kept.extent.size == clean.extent.size { shown = kept }
         }
         shown = Grader.lay(Grader.draw(aids, on: shown, base: base), hold)

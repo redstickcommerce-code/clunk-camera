@@ -2,9 +2,10 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import UIKit
 
-/// How the VHS filter should look.
+/// How an old movie should look.
 struct Tape: Equatable {
-    /// 0 is a fresh cassette, 1 has been played a thousand times.
+    var reel = Reel.vhs
+    /// 0 is fresh, 1 has been played a thousand times.
     var wear: Float = 0.5
     /// The camcorder's date and time in the corner.
     var date = true
@@ -28,12 +29,12 @@ enum VHS {
         image = tone.outputImage ?? image
 
         image = tracking(image, unit: unit, wear: wear, time: time)
-        image = scanLines(image, unit: unit)
-        image = snow(image, unit: unit, amount: 0.07 + 0.13 * wear)
+        image = scanLines(image, unit: unit, depth: 0.26)
+        image = snow(image, size: CGSize(width: 5 * unit, height: 2 * unit), amount: 0.07 + 0.13 * wear)
         return image.cropped(to: area)
     }
 
-    private static func smear(_ image: CIImage, _ radius: CGFloat) -> CIImage {
+    static func smear(_ image: CIImage, _ radius: CGFloat) -> CIImage {
         let f = CIFilter.motionBlur()
         f.inputImage = image.clampedToExtent()
         f.radius = Float(radius)
@@ -122,10 +123,10 @@ enum VHS {
         return blend.outputImage?.cropped(to: image.extent) ?? image
     }
 
-    private static func scanLines(_ image: CIImage, unit: CGFloat) -> CIImage {
+    static func scanLines(_ image: CIImage, unit: CGFloat, depth: CGFloat) -> CIImage {
         let f = CIFilter.stripesGenerator()
         f.color0 = CIColor(red: 1, green: 1, blue: 1)
-        f.color1 = CIColor(red: 0.74, green: 0.74, blue: 0.74)
+        f.color1 = CIColor(red: 1 - depth, green: 1 - depth, blue: 1 - depth)
         f.width = Float(max(2.25 * unit, 1))
         f.sharpness = 0.4
         guard let lines = f.outputImage?.transformed(by: CGAffineTransform(rotationAngle: .pi / 2)) else { return image }
@@ -135,8 +136,9 @@ enum VHS {
         return blend.outputImage ?? image
     }
 
-    private static func snow(_ image: CIImage, unit: CGFloat, amount: CGFloat) -> CIImage {
-        guard let static_ = noise(stretch: CGSize(width: 5 * unit, height: 2 * unit), over: image.extent).flatMap({ grey($0, gain: amount, bias: 0.5 - amount / 2) })
+    /// Grain made of specks of the given size.
+    static func snow(_ image: CIImage, size: CGSize, amount: CGFloat) -> CIImage {
+        guard let static_ = noise(stretch: size, over: image.extent).flatMap({ grey($0, gain: amount, bias: 0.5 - amount / 2) })
         else { return image }
         let blend = CIFilter.overlayBlendMode()
         blend.inputImage = static_.cropped(to: image.extent)

@@ -34,9 +34,9 @@ The controls stay where they are when you turn the phone. Only the symbols and t
 
 | Control | What it does |
 |---|---|
-| Sliders button | Opens the tray: photo or video, VHS, RAW, flash mode, timer, shape, looks, every dial and settings |
+| Sliders button | Opens the tray: photo or video, video style, RAW, flash mode, timer, shape, looks, every dial and settings |
 | A/M button | Auto, or manual shutter, ISO, white balance and focus |
-| Top wheel | Changes the look. Settings can give it another job |
+| Top wheel | Changes the look, or the style in video mode. Settings can give it another job |
 | Flash slide | Down is on, up is off |
 | Lens drum | Tap or roll through selfie, .5, 1 and 2 |
 | Right wheel | Changes the setting outlined on the picture. Tap another setting to switch |
@@ -55,8 +55,17 @@ Flick a wheel to spin it, double-tap to reset.
 Pinch to zoom up to 8×. Tap to focus and meter. Tap with two fingers for the grid. The volume buttons take a photo.
 On the selfie camera, the flash slide lights your face with the screen. Changing cameras puts the manual dials back on Auto.
 
-In video mode, press the shutter to start and stop. **VHS** in the tray turns the tape filter on or off, and Tape wear
-makes the tape cleaner or rougher.
+In video mode, press the shutter to start and stop. Roll the top wheel, or open the tray, to choose a style:
+
+| Style | Looks like | Right wheel |
+|---|---|---|
+| Clean | No effect | |
+| VHS | A worn cassette, with tracking glitches and a date | Tape wear |
+| Super 8 | Warm, grainy home movies at 18 pictures a second, with dust, scratches and light leaks | Film wear |
+| MiniDV | An early digital camcorder: hard edges, burnt-out whites and blocky glitches | Glitches |
+| Tube TV | A 1970s studio camera: soft colour, and lights that glow and leave trails | Trails |
+
+VHS, Super 8 and Tube TV change the sound too. **Vintage sound** in settings turns that off.
 
 The gallery's Lab changes any recent shot without touching the original, and brings in photos from the library.
 The tick keeps your changes and the cross drops them.

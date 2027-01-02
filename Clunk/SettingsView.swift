@@ -87,12 +87,13 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Toggle("VHS filter", isOn: $camera.vhs)
-                    Toggle("Camcorder date", isOn: $camera.tapeDate).disabled(!camera.vhs)
+                    Picker("Video style", selection: $camera.reel) { ForEach(Reel.allCases) { Text($0.rawValue).tag($0) } }
+                    Toggle("Camcorder date", isOn: $camera.tapeDate).disabled(!camera.reel.hasDate)
+                    Toggle("Vintage sound", isOn: $camera.oldSound).disabled(camera.reel == .clean || camera.reel == .miniDV)
                 } header: {
                     Text("Video")
                 } footer: {
-                    Text("In video mode, choose Tape wear and roll the right wheel for a cleaner or rougher tape.")
+                    Text("In video mode, the top wheel changes the style unless you gave it another job. The right wheel sets how worn the tape or film is, how often MiniDV glitches, or how long lights trail on Tube TV. VHS and MiniDV can show the date.")
                 }
                 Section {
                     ForEach(imported) { Text($0.name) }

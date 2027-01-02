@@ -105,7 +105,7 @@ With a free Apple Account, the app has to be reinstalled every 7 days. Never ask
 | `Clunk/ContentView.swift` | The main screen: fixed controls around the picture, and the tray |
 | `Clunk/Controls.swift` | Buttons, flash slide, lens drum, scales and the Lab's rulers |
 | `Clunk/BodyPicker.swift` | The "choose your camera" screen |
-| `Clunk/Tape.swift`, `Clunk/Recorder.swift` | VHS filter and movie writing |
+| `Clunk/Reels.swift`, `Clunk/Tape.swift`, `Clunk/Recorder.swift` | Video styles and old sound, the VHS filter, and movie writing |
 | `Clunk/Wheel.swift` | The rolling wheels |
 | `Clunk/Motion.swift` | How the phone is held, level line and tilt lighting |
 | `Clunk/Skin.swift`, `Clunk/SettingsView.swift` | Body colours and settings |
